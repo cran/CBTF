@@ -22,6 +22,10 @@
 #' Reports some summary statistics from the results of a run of [fuzz].
 #'
 #' @param object An object of class `cbtf`.
+#' @param tabulate Whether a tabulation of results should be printed out
+#'        (`TRUE` by default). The tabulation can always be retrieved from
+#'        the `"summary_table"` attribute of the returned object also when
+#'        `tabulate = FALSE`.
 #' @param ... Further arguments passed to or from other methods.
 #'        These are currently ignored.
 #'
@@ -45,13 +49,16 @@
 #' @seealso [print.cbtf]
 #'
 #' @export
-summary.cbtf <- function(object, ...) {
+summary.cbtf <- function(object, tabulate = TRUE, ...) {
   df <- cbind(do.call(rbind, object$runs),
+              fun = rep(object$funs, length(object$runs)),
               what = sapply(object$runs, function(x) attr(x, "what")))
   cli::cli_text("Fuzzed {nrow(object$runs[[1]])} function{?s} ",
                 "on {length(object$runs)} input{?s}: ")
-  print(tbl <- table(df$fun,
-                     factor(df$res, levels = c("FAIL", "WARN", "SKIP", "OK"))))
+  tbl <- table(df$fun,
+               factor(df$res, levels = c("FAIL", "WARN", "SKIP", "OK")))
+  if (tabulate)
+    print(tbl)
   cat("\n", compute_summary_stats(object, verbose = FALSE), "\n", sep = "")
   invisible(structure(df[, c("fun", "what", "res", "msg")],
                       summary_table = tbl))
@@ -83,25 +90,28 @@ summary.cbtf <- function(object, ...) {
 #' @export
 print.cbtf <- function(x, show_all = FALSE, ...) {
   summary.stats <- compute_summary_stats(x)
+  max.name <- max(c(0, nchar(x$funs))) + 1
+  res.size <- nchar(tocolour("FAIL")) # include ANSI formatting, if present
   for (run in x$runs) {
+    run$fun <- x$funs
     if (!show_all)
       run <- run[run$res %in% c("FAIL", "WARN"), ]
     if (nrow(run) > 0) {
       cli::cli_h3(paste("Test input:", cli::style_bold(attributes(run)$what)))
-      max.name <- max(c(0, nchar(run$fun))) + 1
-      cat(sprintf("%*s  %14s  %s\n",
-                  max.name, run$fun, tocolour(run$res), run$msg), sep = "")
+      cat(sprintf("%*s  %*s  %s\n",
+                  max.name, run$fun, res.size, tocolour(run$res), run$msg),
+          sep = "")
     }
   }
   cat("\n", summary.stats, "\n")
 }
 
-#' Compute the number of inputs tested
+#' Compute the number of tests performed
 #'
 #' @param x An object of class `cbtf`.
 #'
 #' @return
-#' An integer corresponding to the number of inputs tested in a run.
+#' An integer corresponding to the number of tests performed in a run.
 #'
 #' @examples
 #' res <- fuzz(funs = c("list", "matrix", "mean"),
@@ -110,5 +120,5 @@ print.cbtf <- function(x, show_all = FALSE, ...) {
 #'
 #' @export
 length.cbtf <- function(x) {
-  length(x$runs)
+  length(x$runs) * length(x$runs[[1]]$res)
 }

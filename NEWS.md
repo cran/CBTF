@@ -1,3 +1,24 @@
+# CBTF 0.5.0 (2025-08-21)
+
+- Streamline the progress report from `fuzz()`.
+- In case both an error and a warning are raised by the function being
+  fuzzed, we now report the error; previously the warning was reported
+  because of how `tryCatch()` is implemented.
+- The `length()` S3 method for objects of class `cbtf` now counts the total
+  number of tests performed, instead of the number of inputs tested.
+- Add the `tabulate` argument to `summary()` to control whether the tabulation
+  of results should be printed to the terminal or not.
+- Change the internal structure of the `cbtf` object to store the names of
+  the functions fuzzed only once.
+- Store the values of the `ignore_patterns` and `ignore_warnings` options in
+  the `cbtf` object.
+- Add the `whitelist()` function to remove false positives from a `cbtf`
+  object.
+- Make `test_input()` recognise the `"help"` keyword, in which case it returns
+  a vector of valid input classes.
+- Add the `namify()` function to help create a named list of custom input
+  objects.
+
 # CBTF 0.4.0 (2025-07-31)
 
 - Don't crash in `get_exported_functions()` if `getNameSpaceExports()` fails.
@@ -24,7 +45,7 @@
 - Add the `listify_what` argument to `fuzz()` so that each input in `what`
   is also tested in its listified version.
 - Provide the S3 method for `length()`.
-- Make the output from summary() more informative and include a column with
+- Make the output from `summary()` more informative and include a column with
   the inputs tested in the data frame returned.
 
 # CBTF 0.2.0 (2025-07-16)
@@ -34,8 +55,8 @@
 - Skip functions that call `readline()`, as in an interactive session they
   stall waiting for user input (#4).
 - Skip non-existing function names and functions that accept no arguments.
-- Show a progress bar during fuzz().
-- Prettify the output from fuzz(), summary() and print().
+- Show a progress bar during `fuzz()`.
+- Prettify the output from `fuzz()`, `summary()` and `print()`.
 
 # CBTF 0.1.0 (2024-11-14)
 

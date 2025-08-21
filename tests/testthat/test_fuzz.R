@@ -1,3 +1,6 @@
+## remove local binding generated further down with `assign()`
+withr::defer(rm(".local_fun.", envir = .GlobalEnv))
+
 test_that("input validation", {
   testthat::skip_on_cran()
 
@@ -13,6 +16,8 @@ test_that("input validation", {
                "'what' is an empty list")
   expect_error(fuzz("list", package = letters),
                "'package' should be a character scalar")
+  expect_error(fuzz("list", package = ""),
+               "'package' is an empty character")
   expect_error(fuzz("list", listify_what = NULL),
                "'listify_what' should be of class logical")
   expect_error(fuzz("list", listify_what = c(TRUE, FALSE)),
@@ -39,10 +44,10 @@ test_that("check skipped functions", {
                      "Object not found in the 'CBTF' namespace")
 
   ## must use `assign` otherwise the name cannot be found by the `get` call
-  assign(".with.readline.", function(val) readline("Test"), envir = .GlobalEnv)
-  expect_skip_reason(fuzz(".with.readline.", list(NULL)),
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(val) readline("Test"))
+  expect_skip_reason(fuzz(".local_fun.", list(NULL)),
                      "Contains readline()")
-  rm(".with.readline.", envir = .GlobalEnv)
   })
 })
 
@@ -57,13 +62,13 @@ test_that("check object returned", {
   expect_s3_class(res,
                   "cbtf")
   expect_named(res,
-               c("runs", "package"))
+               c("runs", "funs", "package", "ignore_patterns", "ignore_warnings"))
   expect_length(res,
-                1)
+                length(funs))
   expect_s3_class(res$runs[[1]],
                   "data.frame")
   expect_named(res$runs[[1]],
-               c("fun", "res", "msg"))
+               c("res", "msg"))
   expect_equal(nrow(res$runs[[1]]),
                length(funs))
   expect_equal(res$runs[[1]]$res,
@@ -157,6 +162,20 @@ test_that("fuzzer", {
                "OK")
   expect_equal(res$msg,
                "argument is not numeric or logical: returning NA")
+
+  ## in case of both error and warning, we should report the error
+  SW({
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) {
+           warning("a warning")
+           stop("an error", call. = FALSE)
+         })
+  res <- fuzzer(".local_fun.", list(NA))
+  expect_equal(res$res,
+               "FAIL")
+  expect_equal(res$msg,
+               "an error")
+  })
 })
 
 test_that("self fuzz", {
@@ -170,22 +189,49 @@ test_that("self fuzz", {
 
   ## fuzz test other arguments by currying the function
   curry_fuzz_for <- function(argname) {
-    function(arg) do.call(fuzz, list("list", setNames(list(arg), argname)))
+    function(arg) do.call(fuzz, setNames(list("list", arg), c("funs", argname)))
+  }
+  test_self_fuzz <- function(argname) {
+    assign(".local_fun.", envir = .GlobalEnv,
+           curry_fuzz_for(argname))
+    expect_pass_message(fuzz(".local_fun.",
+                             ignore_patterns = "\\[fuzz\\]"))
   }
 
-  withr::with_envvar(c(package_arg = curry_fuzz_for("package")),
-                     expect_pass_message(fuzz("package_arg")))
-  withr::with_envvar(c(listify_arg = curry_fuzz_for("listify_what")),
-                     expect_pass_message(fuzz("listify_arg")))
-  withr::with_envvar(c(patterns_arg = curry_fuzz_for("ignore_patterns")),
-                     expect_pass_message(fuzz("patterns_arg")))
-  withr::with_envvar(c(warnings_arg = curry_fuzz_for("ignore_warnings")),
-                     expect_pass_message(fuzz("warnings_arg")))
+  test_self_fuzz("package")
+  test_self_fuzz("listify_what")
+  test_self_fuzz("ignore_patterns")
+  test_self_fuzz("ignore_warnings")
 
   ## as `what` expects a list argument, we can't use curry_fuzz_for()
-  withr::with_envvar(c(what_arg = function(arg) fuzz("list", what = list(arg))),
-                     expect_pass_message(fuzz("what_arg")))
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) fuzz("list", what = list(arg)))
+  expect_pass_message(fuzz(".local_fun."))
   })
+})
+
+test_that("whitelist", {
+  testthat::skip_on_cran()
+
+  SW({
+  res <- fuzz("numToInts")
+  })
+  expect_error(whitelist(NA, NA),
+               "[whitelist] 'object' should be of class cbtf",
+               fixed = TRUE)
+  expect_error(whitelist(res, NA),
+               "'patterns' should be of class character")
+  expect_error(whitelist(res, ""),
+               "'patterns' is an empty character")
+
+  ignore_patterns <- c("cannot be coerced to type",
+                       "NAs introduced by coercion")
+  res.new <- whitelist(res, c("", ignore_patterns))
+  SW({
+  expect_pass_message(res.new)
+  })
+  expect_equal(res.new$ignore_patterns,
+               ignore_patterns)
 })
 
 test_that("get_exported_functions", {
@@ -211,7 +257,9 @@ test_that("get_exported_functions", {
   expect_equal(as.character(funs),
                c("fuzz",
                  "get_exported_functions",
-                 "test_inputs"))
+                 "namify",
+                 "test_inputs",
+                 "whitelist"))
   expect_equal(attr(funs, "package"),
                "CBTF")
 
@@ -221,8 +269,10 @@ test_that("get_exported_functions", {
 
   SW({
   expect_pass_message(fuzz("get_exported_functions"))
-  withr::with_envvar(c(package_arg = function(arg) get_exported_functions("CBTF", package = arg)),
-                     expect_pass_message(fuzz("package_arg")))
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) get_exported_functions(package = arg))
+  expect_pass_message(fuzz(".local_fun.",
+                           ignore_patterns = "\\[get_exported_functions\\]"))
   })
 
   ## tested with mime 0.13

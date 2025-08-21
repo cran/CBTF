@@ -1,8 +1,8 @@
 Package: CBTF
 Type: Package
 Title: Caught by the Fuzz! - A Minimalistic Fuzz-Test Runner
-Version: 0.4.0
-Date: 2025-07-31
+Version: 0.5.0
+Date: 2025-08-21
 Authors@R: c(person("Marco", "Colombo",
                     email = "mar.colombo13@gmail.com", role = c("aut", "cre"),
                     comment = c(ORCID = "0000-0001-6672-0623")))
@@ -20,8 +20,8 @@ Encoding: UTF-8
 RoxygenNote: 7.3.2
 Config/testthat/edition: 3
 NeedsCompilation: no
-Packaged: 2025-07-31 13:07:36 UTC; marco
+Packaged: 2025-08-21 07:31:40 UTC; marco
 Author: Marco Colombo [aut, cre] (ORCID:
     <https://orcid.org/0000-0001-6672-0623>)
 Repository: CRAN
-Date/Publication: 2025-08-19 14:50:31 UTC
+Date/Publication: 2025-08-21 08:30:27 UTC
