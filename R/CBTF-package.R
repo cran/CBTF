@@ -23,7 +23,7 @@
 #' This package implements a very simple mechanism for fuzz-testing functions
 #' in the public interface of an R package.
 #'
-#' Fuzz testing helps identify functions lacking sufficient argument validation,
+#' Fuzz testing helps identify functions that lack sufficient argument validation,
 #' and uncovers sets of inputs that, while valid by function signature, may
 #' cause issues within the function body.
 #'
@@ -38,6 +38,13 @@
 #' actually shown. Using [whitelist] has the advantage of not requiring the
 #' completion of a fuzz run of all functions over all inputs again.
 #'
+#' Note that [fuzz] relies on the `mirai` package for asynchronous operations
+#' and parallelisation, and execution occurs on persistent background processes.
+#' These can be started automatically by specifying the `daemons` option;
+#' alternatively, they can be set up manually with the `mirai::daemons()`
+#' function; refer to the original `mirai` documentation for a complete
+#' description of its arguments and behaviour.
+#'
 #' The helper function [get_exported_functions] identifies the functions
 #' in the public interface of a given package, facilitating the generation of
 #' the list of functions to be fuzzed.
@@ -47,9 +54,4 @@
 #' potentially problematic inputs, but these can be limited just to the
 #' desired classes of inputs.
 #'
-#' The helper function [namify] can be used to generate automatically pretty
-#' names in the list of input object, which can improve the output, especially
-#' when structures such as data frames, matrices, and more complex objects are
-#' involved. These names are based on the deparsed representation of the
-#' unevaluated inputs.
 "_PACKAGE"

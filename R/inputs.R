@@ -6,7 +6,7 @@
 #'
 #' @param use Names of input classes to use. Valid names are "all" (default),
 #'        "scalar", "numeric", "integer", "logical", "character", "factor",
-#'        "data.frame", "matrix", "array", "date", "raw" and "list". A vector
+#'        "data.frame", "matrix", "array", "date", "raw", "na" and "list". A vector
 #'        of valid classes can be retrieved programmatically by setting this
 #'        argument to "help".
 #' @param skip Names of input classes to skip.
@@ -42,16 +42,16 @@ test_inputs <- function(use = "all", skip = "") {
               "array_inputs",
               "date_inputs",
               "raw_inputs",
+              "na_inputs",
               "list_inputs")
   valid <- names(inputs) <- gsub("_inputs", "", inputs)
-  if ("help" %in% use)
-    return(c("all", valid))
+  "help" %in% use && return(c("all", valid))
   if ("all" %in% use)
     use <- valid
   use <- setdiff(use[use %in% valid], skip)
-  if (length(use) == 0)
-    fuzz_error("No valid tests selected, valid names are: ",
-               paste(c("all", valid), collapse = ", "),
+  length(use) == 0 &&
+    fuzz_error("No valid tests selected, valid names are:",
+               toString(sQuote(c("all", valid), q = FALSE)),
                from = "test_inputs")
   unlist(lapply(use, function(x) eval(call(inputs[x]))), recursive = FALSE)
 }
@@ -74,13 +74,13 @@ test_inputs <- function(use = "all", skip = "") {
 #'
 #' @seealso [fuzz]
 #'
-#' @export
+#' @noRd
 namify <- function(...) {
   what <- substitute(list(...))
 
   ## use deparsed names for unnamed objects
   idx.empty <- if (is.null(names(what))) seq_along(what) else names(what) == ""
-  names(what)[idx.empty] <- sapply(what, function(x) deparse(x))[idx.empty]
+  names(what)[idx.empty] <- vapply(what, deparse, character(1), nlines = 1)[idx.empty]
 
   ## evaluate the arguments and remove the list() element added by substitute()
   lapply(what, eval)[-1]
@@ -88,10 +88,13 @@ namify <- function(...) {
 
 scalar_inputs <- function() {
   namify(
-      NA,
+      3L,
       0L,
+      -4L,
+      .Machine$integer.max,
       1.2,
-      "a test",
+      -2.5,
+      6i,
       NaN,
       Inf,
       NULL
@@ -103,6 +106,7 @@ numeric_inputs <- function() {
       c(1.309605, 0.585381, -0.461072),
       c(-1, 0, NaN, 1e4),
       c(Inf, -0.5, 1234),
+      c(0, 0),
       c(0, NA),
       numeric()
   )
@@ -127,6 +131,7 @@ logical_inputs <- function() {
 character_inputs <- function() {
   namify(
       "",
+      "a test",
       c("A", NA, "7", "+"),
       character()
   )
@@ -155,6 +160,7 @@ data.frame_inputs <- function() {
       data.frame(a = NA),
       data.frame(a = letters),
       data.frame(a = 1:10, b = NA),
+      data.frame(a = c(12, -2.1, 7), b = c(1.34, 2.28, 0.0), c = (-1:1 + 0.1)),
       datasets::iris[0, ],
       datasets::iris[, 0],
       datasets::iris[1, , drop = FALSE],
@@ -195,6 +201,15 @@ raw_inputs <- function() {
       charToRaw("0"),
       charToRaw("abc"),
       raw()
+  )
+}
+
+na_inputs <- function() {
+  namify(
+      NA_real_,
+      NA_integer_,
+      NA_character_,
+      NA
   )
 }
 

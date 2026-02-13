@@ -1,6 +1,6 @@
 ##===========================================================================
 ##
-## Copyright (c) 2025 Marco Colombo
+## Copyright (c) 2025-2026 Marco Colombo
 ##
 ## This program is free software: you can redistribute it and/or modify
 ## it under the terms of the GNU General Public License as published by
@@ -21,9 +21,12 @@
 #'
 #' @param arg Argument to validate.
 #' @param class A character string for the candidate class or type.
+#' @param null.ok Whether a `NULL` value should be considered valid (`FALSE`
+#'        by default).
 #' @param from Name of the caller function.
 #' @param scalar Whether to consider the argument valid only if it's a scalar
 #'        value (`FALSE` by default).
+#' @param min Minimum value considered value, or `NULL`.
 #' @param remove_empty Discard empty elements before checking that `arg` is
 #'        empty (`FALSE` by default).
 #'
@@ -31,20 +34,23 @@
 #' Nothing in case of success, otherwise an error is thrown.
 #'
 #' @noRd
-validate_class <- function(arg, class, from = "fuzz",
-                           scalar = FALSE, remove_empty = FALSE) {
+validate_class <- function(arg, class, null.ok = FALSE, from = "fuzz",
+                           scalar = FALSE, min = NULL, remove_empty = FALSE) {
+  !missing(arg) && is.null(arg) && null.ok && return()
   name <- sprintf("'%s'", all.vars(match.call())[1])
   if (missing(arg) || sum(inherits(arg, class)) == 0L ||
-      (!is.list(arg) && length(arg) == 1 && is.na(arg))) {
+      (!is.list(arg) && length(arg) == 1 && (is.na(arg) || is.infinite(arg)))) {
     fuzz_error(name, "should be of class", paste(class, collapse = ", "),
                from = from)
   }
-  if (scalar && length(arg) > 1)
-    fuzz_error(name, "should be a", class, "scalar", from = from)
+  scalar && length(arg) > 1 &&
+    fuzz_error(name, "should be a single", class(arg), "value", from = from)
+  if (!is.null(min) && (length(arg) == 0 || arg < min))
+    fuzz_error(name, "should be at least", min, from = from)
   if (remove_empty)
     arg <- arg[nchar(arg) > 0]
-  if (length(arg) == 0)
-    fuzz_error(name, "is an empty", class, from = from)
+  length(arg) == 0 &&
+    fuzz_error(name, "is an empty", class(arg), from = from)
 }
 
 #' @title Stop with an error message
@@ -62,38 +68,53 @@ fuzz_error <- function(..., from = "fuzz") {
 #' @param fun Name of the function to validate.
 #' @param pkg Name of the package where functions are searched. A `NULL`
 #'        value corresponds to the global namespace.
-#' @param skip_readline Whether functions containing calls to [readline] should
-#'        be considered non-fuzzable (`TRUE` by default).
+#' @param ignore_deprecated Whether deprecated functions should be ignored
+#'        (`TRUE` by default).
+#' @param num_args Number of arguments being fuzzed (1 by default).
 #'
 #' @return
 #' In case of failure, a character string containing the reason why the
 #' function cannot be fuzzed; otherwise the function itself.
 #'
 #' @noRd
-check_fuzzable <- function(fun, pkg, skip_readline = TRUE) {
+check_fuzzable <- function(fun, pkg, ignore_deprecated = TRUE, num_args = 1L) {
   ## attempt to get a function from its name
   fun <- try(if (is.null(pkg)) get(fun)
              else utils::getFromNamespace(fun, pkg),
              silent = TRUE)
 
   ## skip non-existing names
-  if (inherits(fun, "try-error"))
+  inherits(fun, "try-error") &&
     return(sprintf("Object not found in the %s namespace",
                    if (is.null(pkg)) "global" else sprintf("'%s'", pkg)))
 
   ## skip non-functions
-  if (!is.function(fun))
+  is.function(fun) ||
     return("Not a function")
 
-  ## skip functions accept no arguments
-  if (suppressWarnings(length(formals(fun))) == 0 && !is.primitive(fun))
+  ## skip primitive functions that don't report arguments
+  is.null(args(fun)) &&
+    return("Doesn't specify number of arguments")
+
+  ## skip functions accepting no arguments
+  formal.args <- formals(args(fun))
+  num.formals <- length(formal.args)
+  num.formals == 0L &&
     return("Doesn't accept arguments")
 
-  ## skip functions that wait for user input
-  if (skip_readline && contains_readline(fun))
-    return("Contains readline()")
+  ## adjust the number of arguments
+  if (any(grepl("...", names(formal.args), fixed = TRUE)))
+    num.formals <- Inf
 
-  return(fun)
+  ## skip functions accepting fewer arguments than provided
+  num.formals < num_args &&
+    return(sprintf("Accepts only up to %d arguments", num.formals))
+
+  ## skip deprecated functions
+  ignore_deprecated && any(grepl("\\.Deprecated", body(fun))) &&
+    return("Deprecated function")
+
+  fun
 }
 
 #' Generate coloured summary statistics from the results
@@ -113,10 +134,13 @@ compute_summary_stats <- function(object, verbose = TRUE) {
   results <- unlist(lapply(object$runs, function(x) x$res))
   success <- sum(results %in% c("FAIL", "WARN")) == 0
   if (verbose) {
+    use.utf8 <- cli::is_utf8_output()
+    symb.succ <- if (use.utf8) "\U1F3C3" else " "
+    symb.fail <- if (use.utf8) "\U1F6A8" else " "
     if (success)
-      cli::cli_alert_success(" \U0001F3C3 You didn't get caught by the fuzz!")
+      cli::cli_alert_success(" {symb.succ} You didn't get caught by the fuzz!")
     else
-      cli::cli_alert_danger(" \U0001F6A8   CAUGHT BY THE FUZZ!   \U0001F6A8")
+      cli::cli_alert_danger(" {symb.fail}   CAUGHT BY THE FUZZ!   {symb.fail}")
   }
 
   stats <- as.list(table(results))
@@ -153,24 +177,6 @@ tocolour <- function(res, num = Inf, colour = TRUE) {
   paste0(res, if (!is.infinite(num)) sprintf(" %d", num))
 }
 
-#' Check if the body of a function contains calls to readline()
-#'
-#' @param fun An expression.
-#'
-#' @return
-#' A logical value.
-#'
-#' @noRd
-contains_readline <- function(expr) {
-  if (is.function(expr))
-    expr <- body(expr)
-  any(sapply(expr, function(line) {
-    if (length(line) > 1)
-      return(contains_readline(line))
-    any(grepl("^readline", deparse(line)))
-  }))
-}
-
 #' Append to each input a listified call to that input
 #'
 #' @param input A named list.
@@ -185,4 +191,108 @@ append_listified <- function(input) {
   if (any(nzchar(names(transformed))))
     names(transformed) <- sprintf("list(%s)", names(transformed))
   c(input, transformed)
+}
+
+#' Retrieve or generate names for all elements in a list
+#'
+#' @param input A quosure of a list of possibly named elements.
+#' @param use_names Whether the original element names should be used instead
+#'        of the deparsed inputs when present.
+#'
+#' @return
+#' A character vector of names.
+#'
+#' @noRd
+get_element_names <- function(input, use_names) {
+  if (rlang::quo_is_call(input, "list")) {
+    ## extract the call expression from a literal list(...) supplied as a quosure
+    expr <- rlang::quo_get_expr(input)
+  } else {
+    ## the quosure contains a symbol bound to a list: evaluate it to get the
+    ## actual list value, prepending the NA placeholder so that further down
+    ## as.list(expr)[-1] yields the list elements consistently
+    expr <- c(NA, rlang::eval_tidy(input))
+  }
+
+  ## get the list elements and discard the list head
+  elems <- as.list(expr)[-1]
+
+  ## deparse each element to produce default names
+  nm <- vapply(elems, deparse, character(1), nlines = 1)
+
+  ## use the provided names for named elements
+  if (use_names) {
+    idx.named <- nzchar(names(elems))
+    nm[idx.named] <- names(elems)[idx.named]
+  }
+  unname(nm)
+}
+
+#' Create a list of argument lists modified according to the given inputs
+#'
+#' This function generates all inputs to be tested. It is a precondition that
+#' `args` and `what` cannot be both `NULL`.
+#'
+#' @param what A named list of inputs.
+#' @param args A named list of arguments.
+#' @param keys A vector of argument keys (`NULL` by default).
+#'
+#' @return
+#' A list of named lists with the given arguments in turn replaced by each of
+#' the inputs. Each of the generated argument lists is named by concatenating
+#' the (possibly keyed) deparsed representation of its elements. If `keys` is
+#' not empty, it is used to assign names to the individual elements in the
+#' inner lists. Argument lists with the same names are removed.
+#'
+#' @noRd
+modify_args <- function(what, args, keys = NULL) {
+  ## a list label is a comma-separated concatenation of element names, with
+  ## element names transformed into the form `key =` if a key was given
+  list_label <- function(vals, idx = NULL, what = NULL) {
+    vals[idx] <- what
+    vals[is.key] <- paste(keys[is.key], "=", vals[is.key])
+    paste(vals, collapse = ", ")
+  }
+
+  ## no arguments provided: return each element of `what` wrapped in a list
+  is.null(args) && return(lapply(what, list))
+
+  ## names corresponding to the argument values
+  vals_names <- names(args)
+  is.key <- nzchar(keys)
+
+  ## mark the arguments that should not be fuzzed
+  idx.fixed <- which(startsWith(keys %||% "", ".."))
+  if (!is.null(keys)) {
+    keys <- gsub("^\\.\\.", "", keys)
+    if (length(idx.fixed) == length(args) && !is.null(what)) {
+      cli::cli_alert_warning(c("'args' contains only fixed elements, ",
+                               "'what' will be ignored"))
+      what <- NULL
+    }
+  }
+
+  ## `args` must be named after its keys, as they will be used by do.call()
+  names(args) <- keys
+
+  ## no inputs provided: return `args` without changes wrapped in a named list
+  is.null(what) && return(stats::setNames(list(args), list_label(vals_names)))
+
+  ## create a list of modified argument lists, where the element at index
+  ## idx is replaced in turn by each element in `what`
+  res <- unlist(lapply(seq_along(args), function(idx) {
+    idx %in% idx.fixed && return(NULL)
+    new <- lapply(what, function(inp) {
+      new <- args
+      new[idx] <- list(inp)
+      new
+    })
+    labels <- vapply(names(what), function(what_name) {
+      list_label(vals_names, idx, what_name)
+    }, character(1))
+    stats::setNames(new, labels)
+  }), recursive = FALSE)
+
+  ## keep unique elements according to their names
+  res[!duplicated(names(res))]
 }

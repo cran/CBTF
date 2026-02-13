@@ -1,8 +1,8 @@
 Package: CBTF
 Type: Package
 Title: Caught by the Fuzz! - A Minimalistic Fuzz-Test Runner
-Version: 0.5.0
-Date: 2025-08-21
+Version: 0.6.0
+Date: 2026-02-13
 Authors@R: c(person("Marco", "Colombo",
                     email = "mar.colombo13@gmail.com", role = c("aut", "cre"),
                     comment = c(ORCID = "0000-0001-6672-0623")))
@@ -13,15 +13,15 @@ Description: A simple runner for fuzz-testing functions in an R package's
     function signature, may cause issues within the function body.
 URL: https://mcol.github.io/caught-by-the-fuzz/
 BugReports: https://github.com/mcol/caught-by-the-fuzz/issues
-Imports: cli (>= 3.6.5)
+Imports: mirai (>= 2.5.2), rlang (>= 1.1.7), cli (>= 3.6.5)
 Suggests: testthat (>= 3.2.3), withr (>= 3.0.2)
 License: GPL-3
 Encoding: UTF-8
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.3
 Config/testthat/edition: 3
 NeedsCompilation: no
-Packaged: 2025-08-21 07:31:40 UTC; marco
+Packaged: 2026-02-13 09:50:55 UTC; marco
 Author: Marco Colombo [aut, cre] (ORCID:
     <https://orcid.org/0000-0001-6672-0623>)
 Repository: CRAN
-Date/Publication: 2025-08-21 08:30:27 UTC
+Date/Publication: 2026-02-13 10:30:17 UTC

@@ -1,6 +1,6 @@
 ##===========================================================================
 ##
-## Copyright (c) 2024-2025 Marco Colombo
+## Copyright (c) 2024-2026 Marco Colombo
 ##
 ## This program is free software: you can redistribute it and/or modify
 ## it under the terms of the GNU General Public License as published by
@@ -22,12 +22,14 @@
 #' This function extracts the exports from the namespace of the given package
 #' via [getNamespaceExports] and discards non-fuzzable objects (non-functions
 #' and functions with no arguments). The set of names returned can be further
-#' restricted via the `ignore_names` argument.
+#' restricted via the `ignore_names` and `ignore_deprecated` arguments.
 #'
 #' @param package Name of the package to fuzz-test.
 #' @param ignore_names Names of functions to ignore: these are removed from
 #'        the names returned. This can be helpful, for example, to discard
 #'        function aliases.
+#' @param ignore_deprecated Whether deprecated function should be ignored
+#'        (`TRUE` by default).
 #'
 #' @return
 #' A character vector of the names of the fuzzable functions exported from
@@ -42,28 +44,68 @@
 #' @seealso [fuzz]
 #'
 #' @export
-get_exported_functions <- function(package, ignore_names = "") {
+get_exported_functions <- function(package, ignore_names = "",
+                                   ignore_deprecated = TRUE) {
   from <- "get_exported_functions"
   validate_class(package, "character", from = from,
                  scalar = TRUE, remove_empty = TRUE)
   validate_class(ignore_names, "character", from = from)
+  validate_class(ignore_deprecated, "logical", from = from, scalar = TRUE)
   funs <- tryCatch(sort(getNamespaceExports(package)),
                    error = function(e) fuzz_error(e$message, from = from))
 
   ## keep only fuzzable functions
   keep.idx <- sapply(funs, function(x) {
-    is.function(check_fuzzable(x, package, skip_readline = FALSE))
+    is.function(check_fuzzable(x, package, ignore_deprecated))
   })
   funs <- setdiff(funs[keep.idx], ignore_names)
   attr(funs, "package") <- package
-  return(funs)
+  funs
 }
 
 #' Fuzz-test the specified functions
 #'
-#' This function calls each of the functions in `funs` with each of the
-#' objects specified in `what`, recording if any errors or warnings are
-#' thrown in the process.
+#' The fuzzer calls each function in `funs` with the argument list provided in
+#' `args` (each of its elements in turn modified by each object in `what`) and
+#' records any errors or warnings that are thrown. If no error occurs within
+#' the first `timeout` seconds, the execution of the function being fuzzed is
+#' interrupted and the next one is started.
+#'
+#' @details
+#' ## Multiple arguments
+#'
+#' An list of arguments to be passed to the functions being fuzzed can be
+#' provided via the `args` argument. Each element in that list is modified in
+#' turn by each object in `what` and the resulting list of arguments is then
+#' passed to each function via `do.call()`. If more arguments are given than
+#' the number formal arguments accepted by a function, that function will
+#' produce a "SKIP" result.
+#'
+#' If arguments are named, they will be passed with their name to the fuzzed
+#' functions. If a function doesn't have a formal argument of that name and
+#' doesn't accept `...`, then the standard R behaviour is to return an "unused
+#' argument" error. This is whitelisted by default in `fuzz()`, and the
+#' corresponding result status is set to "OK".
+#'
+#' It is possible to define arguments that should remain unchanged while
+#' fuzzing by prefixing their name with `..`. These arguments will use the
+#' values assigned in `args` without modification. For example, to ensure that
+#' the argument `na.rm` is always set to `TRUE`, it should be specified as
+#' `..na.rm = TRUE` in `args`. If all elements in `args` are fixed, `what` is
+#' ignored and all functions in `funs` will be called with the provided `args`
+#' list.
+#'
+#' ## Parallel execution
+#'
+#' The implementation uses `mirai` as a backend to execute tasks asynchronously
+#' in parallel worker processes. The function can start a pool of persistent
+#' background processes (daemons) of size given by the `daemons` argument
+#' (note that starting more daemons than available cores yields no benefit).
+#' Alternatively, the function can also make use of already active daemons
+#' started with the [mirai::daemons] function: this allows to control in
+#' greater detail the number of processes to use, which can also be remote.
+#'
+#' ## Whitelisting
 #'
 #' In order to reduce the number of false positive results produced, this
 #' function applies the following set rules, to establish if an error or
@@ -81,17 +123,24 @@ get_exported_functions <- function(package, ignore_names = "") {
 #' In all whitelisted cases, the result is "OK", and the message that
 #' was received is stored in the `$msg` field (see the *Value* section).
 #'
+#' *Note:* Whitelisting can also be applied post-hoc on the results of a fuzz
+#' run using the [whitelist] function.
+#'
 #' @param funs A character vector of function names to test. If a `"package"`
 #'        attribute is set and is no `package` argument is provided, functions
 #'        are loaded from the namespace specified in the attribute.
-#' @param what A list of objects to be passed, one at a time, as the first
-#'        argument to each function in `funs`. Ideally, the list should be
-#'        named, so that each input can be pretty-printed with its
-#'        corresponding name; function [namify] provides an automatic way to
-#'        create a named list. For unnamed lists, a deparsed representation of
-#'        the inputs will be used, which may appear unwieldy in some cases.
+#' @param what A list of objects; each is used, in turn, to modify the list of
+#'        arguments in `args` before calling each of the functions in `funs`.
 #'        If no inputs are provided, a default set of inputs generated by
-#'        [test_inputs] will be used.
+#'        [test_inputs] will be used. If set to `NULL`, then `args` must be
+#'        specified, and all functions will be called with that exact list of
+#'        arguments with no fuzzing occurring.
+#' @param args A list of default values for function arguments. Each argument
+#'        in the list is in turn replaced by each element of `what`, then each
+#'        modified argument list is used to fuzz the functions in `funs`. If
+#'        named arguments are present, their names are used as argument names
+#'        in the fuzzed functions. If `NULL` (default), only the first argument
+#'        of each function is fuzzed.
 #' @param package A character string specifying the name of the package to
 #'        search for functions. If `NULL` (default), the function will first
 #'        check the `"package"` attribute of `funs`, and if that is not set,
@@ -101,10 +150,16 @@ get_exported_functions <- function(package, ignore_names = "") {
 #'        if `what` is `list(x = x)`, the function will operate as if it
 #'        were `list(x = x, "list(x)" = list(x))`, for any input object `x`.
 #' @param ignore_patterns One or more strings containing regular expressions
-#'        to match the errors to ignore. The string "is missing, with no
-#'        default" is always ignored.
+#'        to match the errors to ignore. The strings "unused argument" and
+#'        "is missing, with no default" are always ignored.
 #' @param ignore_warnings Whether warnings should be ignored (`FALSE` by
 #'        default).
+#' @param daemons Number of daemons to use (2 by default). As many `mirai`
+#'        daemons as specified will be started when entering the function and
+#'        closed at the end, unless active daemons are already available, in
+#'        which case the argument is ignored and the active daemons are used.
+#' @param timeout Number of seconds (2 by default) after which the function
+#'        being fuzzed is interrupted with result status set to "OK".
 #'
 #' @return
 #' An object of class `cbtf` that stores the results obtained for each of the
@@ -120,6 +175,8 @@ get_exported_functions <- function(package, ignore_names = "") {
 #'         tested.
 #' }
 #' \item{funs}{a vector of names of the functions tested.}
+#' \item{args}{a named list of arguments, with names generated by deparsing
+#'       the `args` argument if not already provided.}
 #' \item{package}{a character string specifying the package name where
 #'       function names were searched, or `NA` if none was provided.}
 #' \item{ignore_patterns}{The value of the `ignore_patterns` argument.}
@@ -129,17 +186,21 @@ get_exported_functions <- function(package, ignore_names = "") {
 #' contain the following values:
 #' * **OK**: either no error or warning was produced (in which case, the `msg`
 #'   entry is left blank), or it was whitelisted (in which case, the message
-#'   received is stored in `msg`).
+#'   received is stored in `msg`), or it was timed out (in which case, `msg`
+#'   records that a timeout was applied).
 #' * **SKIP**: no test was run, either because the given name cannot be found, or
 #'   it doesn't correspond to a function, or the function accepts no arguments,
-#'   or the function contains a call to [readline]; the exact reason is given
-#'   in `msg`.
+#'   or more arguments were provided than the function accepts;
+#'   the exact reason is given in `msg`.
 #' * **WARN**: a warning was thrown for which no whitelisting occurred and
 #'   `ignore_warnings = FALSE`; its message is stored in `msg`.
 #' * **FAIL**: an error was thrown for which no whitelisting occurred; its message
 #'   is stored in `msg`.
 #'
 #' @examples
+#' ## set up persistent background processes
+#' mirai::daemons(2L)
+#'
 #' ## this should produce no errors
 #' res <- fuzz(funs = c("list", "matrix", "mean"),
 #'             what = test_inputs(c("numeric", "raw")))
@@ -151,17 +212,32 @@ get_exported_functions <- function(package, ignore_names = "") {
 #' ## this will catch an error (false positive)
 #' fuzz(funs = "matrix",  what = test_inputs("scalar"))
 #'
-#' @seealso [get_exported_functions], [test_inputs], [namify], [whitelist],
+#' ## apply a whitelist pattern to remove the false positive
+#' fuzz(funs = "matrix",  what = test_inputs("scalar"),
+#'      ignore_patterns = "'data' must be of a vector type")
+#'
+#' ## close the background processes
+#' mirai::daemons(0L)
+#'
+#' @seealso [get_exported_functions], [test_inputs], [whitelist],
 #' [summary.cbtf], [print.cbtf]
 #'
 #' @export
-fuzz <- function(funs, what = test_inputs(),
+fuzz <- function(funs, what = test_inputs(), args = NULL,
                  package = NULL, listify_what = FALSE,
-                 ignore_patterns = "", ignore_warnings = FALSE) {
+                 ignore_patterns = "", ignore_warnings = FALSE,
+                 daemons = 2L, timeout = 2) {
+
+  ## defuse the user inputs
+  what.quo <- rlang::enquo(what)
+  args.quo <- rlang::enquo(args)
 
   ## input validation
   validate_class(funs, "character", remove_empty = TRUE)
-  validate_class(what, "list")
+  validate_class(what, "list", null.ok = TRUE)
+  validate_class(args, "list", null.ok = TRUE)
+  if (is.null(what) && is.null(args))
+    fuzz_error("'what' and 'args' cannot be both NULL")
   if (is.null(package)) {
     package <- attr(funs, "package")
   } else {
@@ -170,138 +246,72 @@ fuzz <- function(funs, what = test_inputs(),
   validate_class(listify_what, "logical", scalar = TRUE)
   validate_class(ignore_patterns, "character")
   validate_class(ignore_warnings, "logical", scalar = TRUE)
+  validate_class(daemons, c("integer", "numeric"), scalar = TRUE, min = 1)
+  validate_class(timeout, c("numeric", "integer"), scalar = TRUE, min = 1)
+
+  ## cap the timeout so that converting to milliseconds won't overflow
+  timeout <- min(timeout, 10000)
+
+  ## start as many daemons as specified by the `daemons` argument, unless
+  ## there are daemons already running
+  mirai::daemons_set() || {
+    on.exit(mirai::daemons(0L), add = TRUE)
+    mirai::daemons(n = daemons)
+  }
+
+  ## preserve the original argument names, as get_element_names() overwrites
+  ## them with the deparsed elements
+  keys <- names(args)
+
+  ## ensure that `what` and `args` have names assigned
+  if (!is.null(what))
+    names(what) <- get_element_names(what.quo, use_names = TRUE)
+  if (!is.null(args)) {
+    names(args) <- get_element_names(args.quo, use_names = FALSE)
+  }
 
   ## expand the set of inputs with their listified version
   if (listify_what)
     what <- append_listified(what)
 
+  ## expand the set of inputs according to the arguments provided
+  what <- modify_args(what, args, keys)
+
   ## join all regular expression patterns
   joined_patterns <- paste0(c(ignore_patterns,
+                              "unused argument",
                               "is missing, with no default"),
                             collapse = "|")
   joined_patterns <- gsub("^\\|", "", joined_patterns) # remove extra |
 
   ## start fuzzing
   cli::cli_alert_info(c("Fuzzing {length(funs)} function{?s} ",
-                        "on {length(what)} input{?s}"))
+                        "with {length(what)} input{?s} ",
+                        "(using {mirai::info()[['connections']]} daemon{?s})"))
   if (is.null(package))
     cli::cli_alert_info(c("Functions will be searched in the global namespace ",
-                          "as 'package' was not specified"))
+                          "as {.arg package} was not specified"))
 
   ## ensure that we always show some progress
   if (is.null(getOption("cli.progress_show_after"))) {
-    opt <- options(cli.progress_show_after = 0.2)
+    opt <- options(cli.progress_show_after = 0.1)
     on.exit(options(opt), add = TRUE)
   }
 
-  ## loop over the inputs
-  runs <- list()
-  what_chars <- names(what)
-  for (idx in seq_along(what)) {
-    ## string representation of the input
-    what_char <- what_chars[idx]
-    if (is.null(what_char) || what_char == "")
-      what_char <- deparse(what[[idx]])[[1]]
+  ## create the queue
+  queue <- setup_queue(funs, what, timeout = timeout,
+                       package, joined_patterns, ignore_warnings)
 
-    ## fuzz all functions with this input
-    runs[[idx]] <- fuzzer(funs, what[[idx]], what_char, package,
-                          joined_patterns, ignore_warnings)
-  }
+  ## fuzz the functions asynchronously
+  runs <- queue$process()
 
   ## returned object
   structure(list(runs = runs,
                  funs = funs,
-                 package = if (!is.null(package)) package else NA,
+                 package = package %||% NA,
                  ignore_patterns = ignore_patterns,
                  ignore_warnings = ignore_warnings),
             class = "cbtf")
-}
-
-#' Fuzzing engine
-#'
-#' This is where the actual fuzzing happens. This function supports only one
-#' input, which is passed to each of the functions in `funs`.
-#'
-#' @param funs A character vector of function names to test.
-#' @param what The object to be passed as the first argument to each of the
-#'        functions in `funs`.
-#' @param what_char A string representation of the input in `what`, used for
-#'        pretty-printing the output.
-#' @param package A character string specifying the name of the package to
-#'        search for function names.
-#' @param ignore_patterns A character string containing a regular expression
-#'        to match the messages to ignore.
-#' @param ignore_warnings Whether warnings should be ignored (`FALSE` by
-#'        default).
-#'
-#' @return
-#' A data.frame of results obtained for each of the functions tested, with
-#' the attribute `"what"` set to contain the string representation of the input
-#' tested.
-#'
-#' @noRd
-fuzzer <- function(funs, what, what_char = "", package = NULL,
-                   ignore_patterns = "is missing, with no default",
-                   ignore_warnings = FALSE) {
-  ## store result and message in the list of results defined below
-  report <- function(label, msg) {
-    out.res[[idx]]["res"] <<- label
-    out.res[[idx]]["msg"] <<- gsub("\\n", " ", msg) # shorten multiline messages
-  }
-
-  ## apply the whitelist rules before reporting the result
-  whitelist_and_report <- function(fun, ew, type, ignore_warnings = FALSE) {
-    res <- if (!ignore_warnings &&
-               !grepl(fun, ew) && ## check if ew contains the function name
-               !grepl(ignore_patterns, ew)) {
-             res <- type
-           } else { "OK" }
-    report(res, ew$message)
-  }
-
-  ## list of results
-  out.res <- lapply(funs, function(x) {
-    data.frame(res = "OK", msg = "")
-  })
-
-  ## loop over the functions to fuzz
-  cli::cli_progress_bar(type = "tasks",
-                        format = paste(
-                            "{cli::pb_spin} Test input:",
-                            "{.strong {strtrim(what_char, 40)}}",
-                            " {.timestamp {cli::pb_current}/{cli::pb_total}} @ {f}"
-                        ),
-                        format_done = paste(
-                            "{.alert-success Test input:}",
-                            "{.strong {what_char}}",
-                            " {.timestamp {cli::pb_elapsed}}"
-                        ),
-                        clear = FALSE,
-                        total = length(funs))
-  for (idx in seq_along(funs)) {
-    f <- funs[idx]
-    fun <- check_fuzzable(f, package)
-    if (is.character(fun)) {
-      report("SKIP", fun)
-      next
-    }
-
-    cli::cli_progress_update()
-    tryCatch(withCallingHandlers(utils::capture.output(suppressMessages(fun(what))),
-                                 warning = function(w) {
-                                   whitelist_and_report(f, w, "WARN",
-                                                        ignore_warnings)
-                                   invokeRestart("muffleWarning")
-                                 }),
-             error = function(e) {
-               whitelist_and_report(f, e, "FAIL")
-             })
-  }
-  cli::cli_progress_done()
-
-  ## transform results to a data frame
-  structure(as.data.frame(do.call(rbind, out.res)),
-            what = what_char)
 }
 
 #' Apply additional whitelist patterns to the results of a fuzz run
@@ -317,6 +327,7 @@ fuzzer <- function(funs, what, what_char = "", package = NULL,
 #' An object of class `cbtf` with the additional whitelist patterns applied.
 #'
 #' @examples
+#'
 #' ## this reports a false positive result
 #' (res <- fuzz(funs = "matrix", what = test_inputs("scalar")))
 #'

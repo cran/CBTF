@@ -20,6 +20,7 @@ This allows for post-hoc whitelisting of results according to the patterns
 specified.
 }
 \examples{
+
 ## this reports a false positive result
 (res <- fuzz(funs = "matrix", what = test_inputs("scalar")))
 

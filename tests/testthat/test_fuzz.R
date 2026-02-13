@@ -14,20 +14,36 @@ test_that("input validation", {
                "'funs' is an empty character")
   expect_error(fuzz("list", list()),
                "'what' is an empty list")
+  expect_error(fuzz("median", args = c(NA, TRUE)),
+               "'args' should be of class list")
+  expect_error(fuzz("median", what = NULL, args = NULL),
+               "'what' and 'args' cannot be both NULL")
   expect_error(fuzz("list", package = letters),
-               "'package' should be a character scalar")
+               "'package' should be a single character value")
   expect_error(fuzz("list", package = ""),
                "'package' is an empty character")
   expect_error(fuzz("list", listify_what = NULL),
                "'listify_what' should be of class logical")
   expect_error(fuzz("list", listify_what = c(TRUE, FALSE)),
-               "'listify_what' should be a logical scalar")
+               "'listify_what' should be a single logical value")
   expect_error(fuzz("list", ignore_patterns = TRUE),
                "'ignore_patterns' should be of class character")
   expect_error(fuzz("list", list(NA), ignore_warnings = NA),
                "'ignore_warnings' should be of class logical")
   expect_error(fuzz("list", list(NA), ignore_warnings = c(TRUE, FALSE)),
-               "'ignore_warnings' should be a logical scalar")
+               "'ignore_warnings' should be a single logical value")
+  expect_error(fuzz("list", list(NA), daemons = NA_integer_),
+               "'daemons' should be of class integer, numeric")
+  expect_error(fuzz("list", list(NA), daemons = c(2, 3)),
+               "'daemons' should be a single numeric value")
+  expect_error(fuzz("list", list(NA), daemons = 0),
+               "'daemons' should be at least 1")
+  expect_error(fuzz("list", list(NA), timeout = NA_integer_),
+               "'timeout' should be of class numeric, integer")
+  expect_error(fuzz("list", list(NA), timeout = c(2, 3)),
+               "'timeout' should be a single numeric value")
+  expect_error(fuzz("list", list(NA), timeout = 0),
+               "'timeout' should be at least 1")
 })
 
 test_that("check skipped functions", {
@@ -46,8 +62,7 @@ test_that("check skipped functions", {
   ## must use `assign` otherwise the name cannot be found by the `get` call
   assign(".local_fun.", envir = .GlobalEnv,
          function(val) readline("Test"))
-  expect_skip_reason(fuzz(".local_fun.", list(NULL)),
-                     "Contains readline()")
+  expect_pass_message(fuzz(".local_fun.", list(NULL)))
   })
 })
 
@@ -65,18 +80,76 @@ test_that("check object returned", {
                c("runs", "funs", "package", "ignore_patterns", "ignore_warnings"))
   expect_length(res,
                 length(funs))
-  expect_s3_class(res$runs[[1]],
+  expect_s3_class(res[[1]],
                   "data.frame")
   expect_named(res$runs[[1]],
                c("res", "msg"))
-  expect_equal(nrow(res$runs[[1]]),
+  expect_equal(nrow(res[[1]]),
                length(funs))
   expect_equal(res$runs[[1]]$res,
-               c("OK", "OK", "OK"))
+               c("OK", "OK", "FAIL"))
   expect_equal(res$runs[[1]]$msg,
                c("", "", "invalid argument to unary operator"))
   expect_equal(res$package,
                NA)
+
+  SW({
+  res <- fuzz("ls", list(NA))
+  })
+  expect_fuzz_result(res,
+                     "FAIL", "invalid object for 'as.environment'")
+
+  SW({
+  res <- fuzz("median", list(letters))
+  })
+  expect_fuzz_result(res,
+                     "WARN", "argument is not numeric or logical: returning NA")
+
+  ## ignore warnings
+  SW({
+  res <- fuzz("ls", list(NA), ignore_warnings = TRUE)
+  })
+  expect_fuzz_result(res,
+                     "FAIL", "invalid object for 'as.environment'")
+
+  SW({
+  res <- fuzz("median", list(letters), ignore_warnings = TRUE)
+  })
+  expect_fuzz_result(res,
+                     "OK", "argument is not numeric or logical: returning NA")
+
+  ## timeout
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) Sys.sleep(10))
+  SW({
+  res <- fuzz(".local_fun.", list(NA))
+  })
+  expect_fuzz_result(res,
+                     "OK", "Timed out after 2 seconds")
+
+  ## no timeouts
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) Sys.sleep(1))
+  SW({
+  res <- fuzz(rep(".local_fun.", 5), list(NA))
+  })
+  ## Windows CI produces: "" "Timed out after 2 seconds" "" "" ""
+  if (.Platform$OS.type != "windows") {
+  expect_fuzz_result(res,
+                     rep("OK", 5), rep("", 5))
+  }
+
+  ## in case of both error and warning, we should report the error
+  SW({
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) {
+           warning("a warning")
+           stop("an error", call. = FALSE)
+         })
+  res <- fuzz(".local_fun.", list(NA))
+  })
+  expect_fuzz_result(res,
+                     "FAIL", "an error")
 
   ## check that we store the package attribute correctly
   funs <- structure(c("list", "data.frame"), package = "packagename")
@@ -85,6 +158,17 @@ test_that("check object returned", {
   })
   expect_equal(res$package,
                "packagename")
+
+  ## check that we don't generate spurious lists
+  SW({
+  assign(".local_fun.", envir = .GlobalEnv,
+         function(arg) {
+           is.list(arg) && stop("spurious list generated", call. = FALSE)
+         })
+  res <- fuzz(".local_fun.", list(NULL))
+  })
+  expect_fuzz_result(res,
+                     "OK", "")
 
   ## test with the default inputs
   SW({
@@ -99,6 +183,37 @@ test_that("check object returned", {
   })
   expect_length(res,
                 length(test_inputs()) * 2)
+
+  ## NULL what
+  SW({
+  res <- fuzz("median", what = NULL, args = list(iris))
+  })
+  expect_length(res, 1)
+  expect_fuzz_result(res,
+                     "FAIL", "need numeric data")
+
+  ## multiple arguments
+  SW({
+  res <- fuzz("median", what = list(NULL), args = list(1:5, TRUE))
+  })
+  expect_length(res, 2)
+
+  SW({
+  res <- fuzz("median", what = list(NULL, NA), args = list(x = 1:5, TRUE),
+              listify_what = TRUE)
+  })
+  expect_length(res, 8)
+  expect_equal(sapply(res$runs, attr, "what"),
+               c("x = NULL, TRUE", "x = NA, TRUE",
+                 "x = list(NULL), TRUE", "x = list(NA), TRUE",
+                 "x = 1:5, NULL", "x = 1:5, NA",
+                 "x = 1:5, list(NULL)", "x = 1:5, list(NA)"))
+
+  SW({
+  res <- fuzz("+", what = list(NULL), args = list(1:5, 2, NA))
+  })
+  expect_fuzz_result(res,
+                     rep("SKIP", 3), rep("Accepts only up to 2 arguments", 3))
 })
 
 test_that("check classes returned", {
@@ -115,8 +230,6 @@ test_that("check classes returned", {
               "list()")
   expect_what(fuzz("list", list(1:3)),
               "1:3")
-  expect_what(fuzz("list", list(letters = letters)),
-              "letters")
   expect_what(fuzz("list", list(NA, letters = letters)),
               c("NA", "letters"))
   what <- letters
@@ -125,89 +238,51 @@ test_that("check classes returned", {
   })
 })
 
-test_that("fuzzer", {
-  testthat::skip_on_cran()
-
-  res <- fuzzer("list", NULL)
-  expect_s3_class(res,
-                  "data.frame")
-  expect_equal(res$res,
-               "OK")
-  expect_equal(attr(res, "what"),
-               "")
-
-  res <- fuzzer("list", NULL, what_char = "NA")
-  expect_equal(attr(res, "what"),
-               "NA")
-
-  res <- fuzzer("ls", NA)
-  expect_equal(res$res,
-               "FAIL")
-  expect_equal(res$msg,
-               "invalid object for 'as.environment'")
-  res <- fuzzer("median", letters)
-  expect_equal(res$res,
-               "WARN")
-  expect_equal(res$msg,
-               "argument is not numeric or logical: returning NA")
-  res <- fuzzer("median", letters, ignore_warnings = TRUE)
-  expect_equal(res$res,
-               "OK")
-  expect_equal(res$msg,
-               "argument is not numeric or logical: returning NA")
-
-  ## this passes because the warning message contains "mean.default"
-  res <- fuzzer("mean", letters)
-  expect_equal(res$res,
-               "OK")
-  expect_equal(res$msg,
-               "argument is not numeric or logical: returning NA")
-
-  ## in case of both error and warning, we should report the error
-  SW({
-  assign(".local_fun.", envir = .GlobalEnv,
-         function(arg) {
-           warning("a warning")
-           stop("an error", call. = FALSE)
-         })
-  res <- fuzzer(".local_fun.", list(NA))
-  expect_equal(res$res,
-               "FAIL")
-  expect_equal(res$msg,
-               "an error")
-  })
-})
-
 test_that("self fuzz", {
   testthat::skip_on_cran()
 
+  ## start nested daemons
+  mirai::everywhere(mirai::daemons(1, dispatcher = FALSE))
+
   SW({
-  expect_output(expect_pass_message(fuzz("fuzz", list(list()))),
+  expect_output(expect_pass_message(fuzz("fuzz", list(list())),
+                                    "[fuzz] 'funs' should be of class character"),
                 "OK 1")
-  expect_output(expect_pass_message(fuzz("fuzz", list(NULL))),
+  expect_output(expect_pass_message(fuzz("fuzz", list(NULL)),
+                                    "[fuzz] 'funs' should be of class character"),
                 "OK 1")
 
   ## fuzz test other arguments by currying the function
   curry_fuzz_for <- function(argname) {
     function(arg) do.call(fuzz, setNames(list("list", arg), c("funs", argname)))
   }
-  test_self_fuzz <- function(argname) {
+  test_self_fuzz <- function(argname, argtype) {
     assign(".local_fun.", envir = .GlobalEnv,
            curry_fuzz_for(argname))
     expect_pass_message(fuzz(".local_fun.",
-                             ignore_patterns = "\\[fuzz\\]"))
+                             ignore_patterns = "\\[fuzz\\]"),
+                        sprintf("[fuzz] '%s' should be of class %s",
+                                argname, paste(argtype, collapse = ", ")))
   }
 
-  test_self_fuzz("package")
-  test_self_fuzz("listify_what")
-  test_self_fuzz("ignore_patterns")
-  test_self_fuzz("ignore_warnings")
+  test_self_fuzz("package", "character")
+  test_self_fuzz("listify_what", "logical")
+  test_self_fuzz("ignore_patterns", "character")
+  test_self_fuzz("ignore_warnings", "logical")
+  test_self_fuzz("daemons", c("integer", "numeric"))
+  test_self_fuzz("timeout", c("numeric", "integer"))
 
   ## as `what` expects a list argument, we can't use curry_fuzz_for()
   assign(".local_fun.", envir = .GlobalEnv,
          function(arg) fuzz("list", what = list(arg)))
+  ## Windows CI produces: "Timed out after 2 seconds"
+  if (.Platform$OS.type != "windows") {
   expect_pass_message(fuzz(".local_fun."))
+  }
   })
+
+  ## shut down nested daemons
+  mirai::everywhere(mirai::daemons(0))
 })
 
 test_that("whitelist", {
@@ -225,6 +300,7 @@ test_that("whitelist", {
                "'patterns' is an empty character")
 
   ignore_patterns <- c("cannot be coerced to type",
+                       "imaginary parts discarded in coercion",
                        "NAs introduced by coercion")
   res.new <- whitelist(res, c("", ignore_patterns))
   SW({
@@ -250,6 +326,10 @@ test_that("get_exported_functions", {
                "'ignore_names' should be of class character")
   expect_error(get_exported_functions("CBTF", character(0)),
                "'ignore_names' is an empty character")
+  expect_error(get_exported_functions("CBTF", "ignore", NA),
+               "'ignore_deprecated' should be of class logical")
+  expect_error(get_exported_functions("CBTF", "ignore", c(TRUE, FALSE)),
+               "'ignore_deprecated' should be a single logical value")
 
   funs <- get_exported_functions("CBTF")
   expect_type(funs,
@@ -257,7 +337,6 @@ test_that("get_exported_functions", {
   expect_equal(as.character(funs),
                c("fuzz",
                  "get_exported_functions",
-                 "namify",
                  "test_inputs",
                  "whitelist"))
   expect_equal(attr(funs, "package"),
@@ -268,11 +347,13 @@ test_that("get_exported_functions", {
   expect_false("Sys.Date" %in% funs)
 
   SW({
-  expect_pass_message(fuzz("get_exported_functions"))
+  expect_pass_message(fuzz("get_exported_functions"),
+                      "[get_exported_functions] 'package' should be of class character")
   assign(".local_fun.", envir = .GlobalEnv,
          function(arg) get_exported_functions(package = arg))
   expect_pass_message(fuzz(".local_fun.",
-                           ignore_patterns = "\\[get_exported_functions\\]"))
+                           ignore_patterns = "\\[get_exported_functions\\]"),
+                      "[get_exported_functions] 'package' should be of class character")
   })
 
   ## tested with mime 0.13
@@ -280,4 +361,14 @@ test_that("get_exported_functions", {
   funs <- get_exported_functions("mime")
   expect_equal(as.character(funs),
                c("guess_type", "parse_multipart"))
+})
+
+test_that("regression test", {
+  testthat::skip_on_cran()
+
+  ## don't use SW as that would suppress warnings
+  capture.output(suppressMessages(
+  expect_pass_message(fuzz("median", list(NA),
+                           timeout = .Machine$integer.max))
+  ))
 })
