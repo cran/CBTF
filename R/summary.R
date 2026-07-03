@@ -71,14 +71,17 @@ summary.cbtf <- function(object, tabulate = TRUE, ...) {
 #' Print the results from a fuzz run
 #'
 #' This formats the results from a fuzz run with colours and prints them to
-#' the terminal.
+#' the terminal. By default, only tests labelled as `"FAIL"` or `"WARN"` are
+#' displayed, but this can be controlled via the `show` argument.
 #'
 #' The use of unicode icons in the output messages can be disabled by setting
 #' `options(cli.unicode = FALSE)`.
 #'
 #' @param x An object of class `cbtf`.
-#' @param show A character vector representing the subset of results be
-#'        printed, any of "fail", "warn", "skip", "ok" and "all".
+#' @param show A character vector representing the subset of results to be
+#'        printed, any of "fail", "warn", "skip", "ok", "all" and "none".
+#' @param group Either `"input"` to show results grouped by test input
+#'        (default), or `"function"` to show them grouped by function name.
 #' @param ... Further arguments passed to or from other methods.
 #'        These are currently ignored.
 #'
@@ -90,26 +93,51 @@ summary.cbtf <- function(object, tabulate = TRUE, ...) {
 #'             what = test_inputs(c("numeric", "raw")))
 #' print(res)
 #' print(res, show = "all")
+#' print(res, show = "none")
+#' print(res, group = "function")
 #'
 #' @seealso [summary.cbtf]
 #'
 #' @export
-print.cbtf <- function(x, show = c("fail", "warn"), ...) {
+print.cbtf <- function(x, show = c("fail", "warn"), group = "input", ...) {
   validate_class(show, "character", from = "print")
+  validate_class(group, "character", scalar = TRUE,
+                 choices = c("input", "function"), from = "print")
   show <- tolower(show)
+  if ("none" %in% show) {
+    cat(compute_summary_stats(x, verbose = FALSE), "\n")
+    return(invisible())
+  }
   if ("all" %in% show)
     show <- c("fail", "warn", "skip", "ok")
   summary.stats <- compute_summary_stats(x)
-  max.name <- max(c(0, nchar(x$funs))) + 1
   res.size <- nchar(tocolour("FAIL")) # include ANSI formatting, if present
-  for (idx in seq_along(x$runs)) {
-    run <- x$runs[[idx]]
-    run$fun <- x$funs
-    run <- run[tolower(run$res) %in% show, ]
-    if (nrow(run) > 0) {
-      cli::cli_h3("Test input [[{idx}]]: {.strong {attributes(run)$what}}")
+
+  if (group == "function") {
+    ## Build a long-format data frame with all results
+    df <- do.call(rbind, lapply(x$runs, function(run) {
+      cbind(run, fun = x$funs, what = attr(run, "what"))
+    }))
+
+    for (fun in x$funs) {
+      sub <- df[df$fun == fun & tolower(df$res) %in% show, , drop = FALSE]
+      if (nrow(sub) == 0) next
+      cli::cli_h3("Function {.strong {.code {fun}}}:")
+      msg.size <- max(nchar(sub$msg), 30)
+      cat(sprintf(" %*s  %-*s | %s\n",
+                  res.size, tocolour(sub$res), msg.size, sub$msg, sub$what),
+          sep = "")
+    }
+  } else {
+    max.name <- max(c(0, nchar(x$funs))) + 1
+    for (ii in seq_along(x$runs)) {
+      what <- attr(x$runs[[ii]], "what")
+      sub <- cbind(x$runs[[ii]], fun = x$funs)
+      sub <- sub[tolower(sub$res) %in% show, ]
+      if (nrow(sub) == 0) next()
+      cli::cli_h3("Test input [[{ii}]]: {.strong {what}}")
       cat(sprintf("%*s  %*s  %s\n",
-                  max.name, run$fun, res.size, tocolour(run$res), run$msg),
+                  max.name, sub$fun, res.size, tocolour(sub$res), sub$msg),
           sep = "")
     }
   }
@@ -117,6 +145,9 @@ print.cbtf <- function(x, show = c("fail", "warn"), ...) {
 }
 
 #' Extract the results for a specific test input
+#'
+#' This extracts the raw results for a single test input by its position,
+#' returning the corresponding data frame from the `$runs` list.
 #'
 #' @param x An object of class `cbtf`.
 #' @param i An index between 1 and the number of test inputs used.
@@ -142,6 +173,9 @@ print.cbtf <- function(x, show = c("fail", "warn"), ...) {
 }
 
 #' Compute the number of tests performed
+#'
+#' This returns the total number of tests as the product of the number of
+#' inputs used and the number of functions tested.
 #'
 #' @param x An object of class `cbtf`.
 #'

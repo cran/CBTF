@@ -37,8 +37,8 @@ in the public interface of a given package, facilitating the generation of
 the list of functions to be fuzzed.
 
 The helper function \link{test_inputs} is invoked by \link{fuzz} if the user doesn't
-specify the set of inputs to be tested. By default generates a large set of
-potentially problematic inputs, but these can be limited just to the
+specify the set of inputs to be tested. By default it generates a large set
+of potentially problematic inputs, but these can be limited just to the
 desired classes of inputs.
 }
 \seealso{
@@ -51,5 +51,10 @@ Useful links:
 }
 \author{
 \strong{Maintainer}: Marco Colombo \email{mar.colombo13@gmail.com} (\href{https://orcid.org/0000-0001-6672-0623}{ORCID})
+
+Authors:
+\itemize{
+  \item Marco Colombo \email{mar.colombo13@gmail.com} (\href{https://orcid.org/0000-0001-6672-0623}{ORCID})
+}
 
 }

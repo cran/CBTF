@@ -25,15 +25,16 @@ returned by `fuzz()` can be inspected with `summary()` and `print()`.
 Whitelisting can also be done after a fuzz run has been completed via
 the `whitelist()` function, so that only messages that need to be acted
 upon are actually shown. Using `whitelist()` has the advantage of not
-requiring to run the fuzzer over all functions and all inputs again.
+requiring the completion of a fuzz run of all functions over all inputs
+again.
 
-Note that `fuzz()` uses the [`mirai` package](https://mirai.r-lib.org/)
-for asynchronous operations and parallelisation, and execution occurs on
-persistent background processes. These can be started automatically by
-specifying the `daemons` option; alternatively, they can be set up
-manually with the `mirai::daemons()` function; refer to the original
-`mirai` documentation for a complete description of its arguments and
-behaviour.
+Note that `fuzz()` relies on the [`mirai`
+package](https://mirai.r-lib.org/) for asynchronous operations and
+parallelisation, and execution occurs on persistent background
+processes. These can be started automatically by specifying the
+`daemons` option; alternatively, they can be set up manually with the
+`mirai::daemons()` function; refer to the original `mirai` documentation
+for a complete description of its arguments and behaviour.
 
 The helper function `get_exported_functions()` identifies the functions
 in the public interface of a given package, facilitating the generation
@@ -43,6 +44,10 @@ The helper function `test_inputs()` is invoked by `fuzz()` if the user
 doesn’t specify the set of inputs to be tested. By default it generates
 a large set of potentially problematic inputs, but these can be limited
 just to the desired classes of inputs.
+
+A write-up on the background of the development of `CBTF` is available
+in [this post on the REPLAY
+website](https://replay.geog.uni-heidelberg.de/REPLAY-website/post/2025/08/fuzzing-luminescence-to-improve-it/).
 
 ## Usage
 
@@ -85,6 +90,10 @@ whitelist(res, "a character vector argument expected")
     ##  parse_multipart  FAIL  $ operator is invalid for atomic vectors
     ## 
     ##  [ FAIL 1 | WARN 0 | SKIP 0 | OK 1 ]
+
+For real-life application of `CBTF`, see [Luminescence issue
+439](https://github.com/R-Lum/Luminescence/issues/439) and the bugs
+linked from there.
 
 ### Fuzzing multiple arguments
 
@@ -190,7 +199,7 @@ generated and tested:
 - `list(x = 11, y = 22, NA)`
 - `list(x = 11, y = 22, "")`
 
-Sometimes it may be helpful to specify an argument ho have a fixed
+Sometimes it may be helpful to specify an argument to have a fixed
 value, so that it remains unchanged while fuzzing. This can be done by
 prepending “..” to the argument name. For example, to fix argument `x`
 at 11, we would use `args = list(..x = 11, y = 22, 33)`, and only these
@@ -248,12 +257,12 @@ corresponding `$msg` field recording that a timeout was applied.
 
 However, the default timeout may be too short (or perhaps too long) in
 some applications. If desired, the maximum running time of a job (in
-seconds) can be controlled via the `timeout` argument of `fuzz()`
+seconds) can be controlled via the `timeout` argument of `fuzz()`.
 
 ### Controlling the inputs tested
 
 By default, `fuzz()` tests all the inputs produced by `test_inputs()`
-(currently 70 inputs). However, this can be controlled by specifying the
+(currently 85 inputs). However, this can be controlled by specifying the
 classes that should be tested:
 
 ``` r
@@ -275,7 +284,7 @@ test_inputs("help")
 
     ##  [1] "all"        "scalar"     "numeric"    "integer"    "logical"   
     ##  [6] "character"  "factor"     "data.frame" "matrix"     "array"     
-    ## [11] "date"       "raw"        "na"         "list"
+    ## [11] "date"       "time"       "raw"        "na"         "list"
 
 ### Fuzzing list inputs automatically
 
@@ -303,9 +312,8 @@ fuzz(funs, what = list(letters), listify_what = TRUE)
 
 Development of `CBTF` is partially supported through the DFG programme
 “REPLAY: REProducible Luminescence Data AnalYses” [No
-528704761](https://gepris.dfg.de/gepris/projekt/528704761?language=en)
-led by Dr Sebastian Kreutzer (PI at LIAG - Institute for Applied
-Geophysics, Hannover, DE) and Dr Thomas Kolb (PI at
-Justus-Liebig-University Giessen, DE). Updates on the REPLAY project at
-large are available at the [REPLAY
+528704761](https://gepris.dfg.de/project/528704761) led by Dr Sebastian
+Kreutzer (PI at LIAG - Institute for Applied Geophysics, Hannover, DE)
+and Dr Thomas Kolb (PI at Justus-Liebig-University Giessen, DE). Updates
+on the REPLAY project at large are available at the [REPLAY
 website](https://replay.geog.uni-heidelberg.de/).

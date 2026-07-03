@@ -6,10 +6,11 @@
 #'
 #' @param use Names of input classes to use. Valid names are "all" (default),
 #'        "scalar", "numeric", "integer", "logical", "character", "factor",
-#'        "data.frame", "matrix", "array", "date", "raw", "na" and "list". A vector
-#'        of valid classes can be retrieved programmatically by setting this
-#'        argument to "help".
-#' @param skip Names of input classes to skip.
+#'        "data.frame", "matrix", "array", "date", "time", "raw", "na" and
+#'        "list". A vector of valid classes can be retrieved programmatically
+#'        by setting this argument to "help".
+#' @param skip Names of input classes to skip. Overrides any classes selected
+#'        via the `use` argument.
 #'
 #' @return
 #' A named list of inputs corresponding to the input classes selected, or
@@ -41,6 +42,7 @@ test_inputs <- function(use = "all", skip = "") {
               "matrix_inputs",
               "array_inputs",
               "date_inputs",
+              "time_inputs",
               "raw_inputs",
               "na_inputs",
               "list_inputs")
@@ -59,7 +61,7 @@ test_inputs <- function(use = "all", skip = "") {
 #' Add names to a list of inputs
 #'
 #' This function can be used to generate automatically pretty names in a
-#' list of custom input object. This can improve the output, especially when
+#' list of custom input objects. This can improve the output, especially when
 #' structures such as data frames, matrices, and more complex objects are
 #' involved.
 #'
@@ -92,6 +94,8 @@ scalar_inputs <- function() {
       0L,
       -4L,
       .Machine$integer.max,
+      .Machine$double.xmin,
+      .Machine$double.xmax,
       1.2,
       -2.5,
       6i,
@@ -132,6 +136,7 @@ character_inputs <- function() {
   namify(
       "",
       "a test",
+      c("", "B", ""),
       c("A", NA, "7", "+"),
       character()
   )
@@ -141,6 +146,8 @@ factor_inputs <- function() {
   namify(
       factor(""),
       factor(c("A", NA, "7", "+")),
+      factor(c("a", NA, "c", "d"), levels = letters[1:4]),
+      factor(c(NA, NA, NA, NA)),
       factor()
   )
 }
@@ -155,11 +162,23 @@ date_inputs <- function() {
   )
 }
 
+time_inputs <- function() {
+  namify(
+      as.POSIXct(NA),
+      as.POSIXct(NULL),
+      as.POSIXct("2065-01-01 00:00:00"),
+      as.POSIXct(0, origin = "1970-01-01"),
+      as.POSIXlt(Sys.time()),
+      Sys.time()
+  )
+}
+
 data.frame_inputs <- function() {
   namify(
       data.frame(a = NA),
       data.frame(a = letters),
       data.frame(a = 1:10, b = NA),
+      data.frame(a = -1:1, b = Inf),
       data.frame(a = c(12, -2.1, 7), b = c(1.34, 2.28, 0.0), c = (-1:1 + 0.1)),
       datasets::iris[0, ],
       datasets::iris[, 0],
@@ -177,6 +196,7 @@ matrix_inputs <- function() {
       matrix(c(1.995874, 1.225707, -0.565287, -2.120309, 0.236326), 1, 5),
       matrix(c(-1.005770, 0.589365, 0.955131, -0.972982, 1.058721), 5, 1),
       matrix(c(1:7, NA, -1:-4), 3, 4),
+      matrix(c(-1:6, Inf), 3, 3),
       matrix(letters, 13, 2),
       matrix()
   )
@@ -192,6 +212,7 @@ array_inputs <- function() {
       array(c(-0.57441, -1.9585, -0.24757, -0.2467, -2.04617), c(5, 1, 1)),
       array(c(1:7, NA), c(2, 4, 1)),
       array(c(1:5, NA, NA), c(2, 4, 2)),
+      array(c(1:3, Inf, 12.5), c(2, 4, 2)),
       array()
   )
 }
@@ -199,6 +220,7 @@ array_inputs <- function() {
 raw_inputs <- function() {
   namify(
       charToRaw("0"),
+      charToRaw(NA_character_),
       charToRaw("abc"),
       raw()
   )

@@ -34,24 +34,100 @@
 ---
 
     Code
-      print(res, show = "all")
+      print(res, group = "function", show = "all")
     Message
       v    You didn't get caught by the fuzz!
       
-      -- Test input [[1]]: NA 
+      -- Function `list`: 
     Output
-         list    OK  
-       median    OK  
+         OK                                 | NA
+         OK                                 | c(1, 2, 3)
       
        [ FAIL 0 | WARN 0 | SKIP 0 | OK 2 ] 
 
 ---
 
     Code
+      print(res)
+    Message
+      x      CAUGHT BY THE FUZZ!    
+      
+      -- Test input [[2]]: 1:3, NA 
+    Output
+         median  FAIL  missing value where TRUE/FALSE needed
+      
+       [ FAIL 1 | WARN 0 | SKIP 2 | OK 3 ] 
+
+---
+
+    Code
+      print(res, show = "all")
+    Message
+      x      CAUGHT BY THE FUZZ!    
+      
+      -- Test input [[1]]: NA, TRUE 
+    Output
+           list    OK  
+         median    OK  
+       Sys.date  SKIP  Object not found in the global namespace
+    Message
+      
+      -- Test input [[2]]: 1:3, NA 
+    Output
+           list    OK  
+         median  FAIL  missing value where TRUE/FALSE needed
+       Sys.date  SKIP  Object not found in the global namespace
+      
+       [ FAIL 1 | WARN 0 | SKIP 2 | OK 3 ] 
+
+---
+
+    Code
       print(res, show = "skip")
     Message
-      v    You didn't get caught by the fuzz!
-    Output
+      x      CAUGHT BY THE FUZZ!    
       
-       [ FAIL 0 | WARN 0 | SKIP 0 | OK 2 ] 
+      -- Test input [[1]]: NA, TRUE 
+    Output
+       Sys.date  SKIP  Object not found in the global namespace
+    Message
+      
+      -- Test input [[2]]: 1:3, NA 
+    Output
+       Sys.date  SKIP  Object not found in the global namespace
+      
+       [ FAIL 1 | WARN 0 | SKIP 2 | OK 3 ] 
+
+---
+
+    Code
+      print(res, show = "none")
+    Output
+      [ FAIL 1 | WARN 0 | SKIP 2 | OK 3 ] 
+
+---
+
+    Code
+      print(res, group = "function", show = "all")
+    Message
+      x      CAUGHT BY THE FUZZ!    
+      
+      -- Function `list`: 
+    Output
+         OK                                 | NA, TRUE
+         OK                                 | 1:3, NA
+    Message
+      
+      -- Function `median`: 
+    Output
+         OK                                        | NA, TRUE
+       FAIL  missing value where TRUE/FALSE needed | 1:3, NA
+    Message
+      
+      -- Function `Sys.date`: 
+    Output
+       SKIP  Object not found in the global namespace | NA, TRUE
+       SKIP  Object not found in the global namespace | 1:3, NA
+      
+       [ FAIL 1 | WARN 0 | SKIP 2 | OK 3 ] 
 

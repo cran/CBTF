@@ -36,13 +36,13 @@ setup_queue <- function(funs, what, timeout,
     whitelist_and_label <- function(label, msg) {
       res <- if ((label == "WARN" && ignore_warnings) ||
                  is.null(msg) ||
-                 grepl(name, msg, fixed = TRUE) ||
-                 grepl(ignore_patterns, msg)) {
+                 all(grepl(name, msg, fixed = TRUE)) ||
+                 all(grepl(ignore_patterns, msg))) {
                "OK"
              } else {
                label
              }
-      data.frame(res = res, msg = toString(msg))
+      data.frame(res = res, msg = paste(msg, collapse = " | "))
     }
 
     warnings <- NULL
@@ -51,15 +51,15 @@ setup_queue <- function(funs, what, timeout,
           do.call(fun, what)
           whitelist_and_label("WARN", warnings)
         }, warning = function(w) {
-          warnings <<- conditionMessage(w)
+          warnings <<- c(warnings, trimws(conditionMessage(w)))
         }),
         error = function(e) {
-          whitelist_and_label("FAIL", conditionMessage(e))
+          whitelist_and_label("FAIL", conditionMessage(e)[1])
         })
   })
 
   ## export common data to the daemons
-  ## for performance reason, we pass only the functions we need
+  ## for performance reasons, we pass only the functions we need
   env <- sapply(funs, function(x) .GlobalEnv[[x]])
   env[vapply(env, is.null, logical(1))] <- NULL
   env <- as.environment(env)
@@ -75,7 +75,7 @@ setup_queue <- function(funs, what, timeout,
     cli::cli_progress_bar(format = paste(
                               "{cli::pb_spin} Test input: {cli::pb_bar}|",
                               "{.timestamp {cli::pb_current}/{cli::pb_total}}",
-                              " {.strong {strtrim(message, 40)}}"),
+                              " {.strong {message}}"),
                           auto_terminate = FALSE,
                           total = length(what))
 
