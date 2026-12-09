@@ -23,7 +23,6 @@
 #' @param class A character string for the candidate class or type.
 #' @param null.ok Whether a `NULL` value should be considered valid (`FALSE`
 #'        by default).
-#' @param from Name of the caller function.
 #' @param scalar Whether to consider the argument valid only if it's a scalar
 #'        value (`FALSE` by default).
 #' @param min Minimum value considered, or `NULL`.
@@ -35,36 +34,90 @@
 #' Nothing in case of success, otherwise an error is thrown.
 #'
 #' @noRd
-validate_class <- function(arg, class, null.ok = FALSE, from = "fuzz",
+validate_class <- function(arg, class, null.ok = FALSE,
                            scalar = FALSE, min = NULL, choices = NULL,
                            remove_empty = FALSE) {
   !missing(arg) && is.null(arg) && null.ok && return()
-  name <- sprintf("'%s'", all.vars(match.call())[1])
-  if (missing(arg) || sum(inherits(arg, class)) == 0L ||
-      (!is.list(arg) && length(arg) == 1 && (is.na(arg) || is.infinite(arg)))) {
-    fuzz_error(name, "should be of class", paste(class, collapse = ", "),
-               from = from)
+  call <- sys.call(-1)
+  name <- all.vars(match.call())[1]
+  ornull <- if (null.ok) " or NULL" else ""
+
+  msg <-
+    if (missing(arg) || sum(inherits(arg, class)) == 0L ||
+        (!is.list(arg) && length(arg) == 1 && (is.na(arg) || is.infinite(arg)))) {
+      "{.arg {name}} should be of class {.cls {class}}{ornull}"
+    } else if (scalar && length(arg) > 1) {
+      "{.arg {name}} should be a single {.cls {class(arg)}} value"
+    } else if (!is.null(min) &&
+               (length(arg) == 0 || anyNA(arg) || any(arg < min))) {
+      "{.arg {name}} should be at least {.val {min}}"
+    } else if (!is.null(choices) && !all(arg %in% choices)) {
+      "{.arg {name}} should be one of {.or {.val {choices}}}{ornull}"
+    } else {
+      if (remove_empty)
+        arg <- arg[nchar(arg) > 0]
+      if (length(arg) == 0)
+        "{.arg {name}} is an empty {.cls {class(arg)}}"
+    }
+
+  !is.null(msg) && fuzz_error(msg, call = call)
+}
+
+#' @title Validate that regular expressions are valid
+#'
+#' @param patterns Argument to validate.
+#' @param error Whether to throw an error if any of the regular expressions is
+#'        invalid (`TRUE` by default). If `FALSE`, invalid expressions are
+#'        discarded silently.
+#' @param name Name to report in case of error. If specified, it is reported
+#'        as is; otherwise, it is inferred from the name of the argument.
+#'
+#' @return
+#' The subset of `patterns` that compiles, unless an invalid expression is
+#' found and `error = TRUE`, in which case an error is thrown.
+#'
+#' @noRd
+validate_regexp <- function(patterns, error = TRUE, name = NULL) {
+  call <- sys.call(-1)
+  argname <- all.vars(match.call())[1]
+  label <- name %||% "{.arg {argname}}"
+
+  check <- function(pattern) {
+    reason <- NULL
+    withCallingHandlers(tryCatch(grep(pattern, ""), error = function(e) NULL),
+                        warning = function(w) {
+                          reason <<- sub("^TRE pattern compilation error '(.*)'$",
+                                         "\\1", conditionMessage(w))
+                          invokeRestart("muffleWarning")
+                        })
+    reason
   }
-  scalar && length(arg) > 1 &&
-    fuzz_error(name, "should be a single", class(arg), "value", from = from)
-  if (!is.null(min) && (length(arg) == 0 || arg < min))
-    fuzz_error(name, "should be at least", min, from = from)
-  !is.null(choices) && !arg %in% choices &&
-    fuzz_error(name, "should be one of", toString(sQuote(choices)))
-  if (remove_empty)
-    arg <- arg[nchar(arg) > 0]
-  length(arg) == 0 &&
-    fuzz_error(name, "is an empty", class(arg), from = from)
+
+  valid <- character(0)
+  for (pat in patterns) {
+    reason <- check(pat)
+    if (is.null(reason)) {
+      valid <- c(valid, pat)
+    } else if (error) {
+      if (reason == "Out of memory")
+        reason <- "Too long to be compiled"
+      expr <- if (nchar(pat) > 75) paste(substr(pat, 1, 75), "\u2026") else pat
+      fuzz_error(paste(label, "contains an invalid regular expression",
+                       "{.val {expr}}: {reason}"), call = call)
+    }
+  }
+  valid
 }
 
 #' @title Stop with an error message
 #'
-#' @param ... Strings that are joined together in the error message.
-#' @param from Name of the caller function.
+#' @param msg Error message formatted using cli inline markup.
+#' @param call The call to which the error is attributed.
 #'
 #' @noRd
-fuzz_error <- function(..., from = "fuzz") {
-  stop(do.call(paste, c(sprintf("[%s]", from), list(...))), call. = FALSE)
+fuzz_error <- function(msg, call = sys.call(-1)) {
+  cli::cli_abort(msg, .envir = parent.frame(),
+                 trace = data.frame(), call = call)
 }
 
 #' @title Check that a function can be fuzzed
@@ -121,6 +174,59 @@ check_fuzzable <- function(fun, pkg, ignore_deprecated = TRUE, num_args = 1L) {
   fun
 }
 
+#' @title Turn an error value returned by a worker into a fuzz result
+#'
+#' @param res The error value returned by a `mirai` object.
+#' @param timeout Timeout length.
+#'
+#' @return
+#' A one-row data frame with the `res` and `msg` fields describing the reason
+#' why the test could not be completed.
+#'
+#' @noRd
+classify_error_value <- function(res, timeout) {
+  msg <-
+    if (mirai::is_mirai_error(res))
+      sprintf("CBTF: the test could not be evaluated (%s)",
+              conditionMessage(res))
+    else if (mirai::is_mirai_interrupt(res))
+      "CBTF: the test was interrupted"
+    else if (as.integer(res) == 5L)
+      sprintf("Timed out after %g seconds", timeout)
+    else if (as.integer(res) == 19L)
+      "CBTF: a mirai worker process died unexpectedly"
+    else
+      sprintf("CBTF: unexpected mirai error (code %s)", as.integer(res))
+  data.frame(res = "SKIP", msg = msg)
+}
+
+#' Read whitelist patterns from a `.cbtf` file
+#'
+#' If a `.cbtf` file is present in the current working directory, it is read
+#' and each non-empty line is treated as a whitelist pattern. Lines starting
+#' with `#` are ignored.
+#'
+#' @return
+#' A character vector of whitelist patterns, which can be empty if no `.cbtf`
+#' file is present.
+#'
+#' @noRd
+read_cbtf_file <- function() {
+  path <- ".cbtf"
+  lines <- tryCatch(readLines(path, warn = FALSE),
+                    warning = function(w) character(0))
+  invalid <- !validUTF8(lines)
+  if (any(invalid)) {
+    cli::cli_warn(paste("Ignored {sum(invalid)} invalid UTF-8 line{?s}",
+                        "in {.file {path}} file"))
+    lines <- lines[!invalid]
+  }
+  lines <- trimws(lines)
+  lines <- lines[nzchar(lines) & !grepl("^#", lines)]
+  validate_regexp(lines, name = cli::format_inline("The {.file {path}} file"),
+                  error = FALSE)
+}
+
 #' Generate coloured summary statistics from the results
 #'
 #' This computes summary statistics from the fuzzing results, prints a
@@ -135,7 +241,7 @@ check_fuzzable <- function(fun, pkg, ignore_deprecated = TRUE, num_args = 1L) {
 #'
 #' @noRd
 compute_summary_stats <- function(object, verbose = TRUE) {
-  results <- unlist(lapply(object$runs, function(x) x$res))
+  results <- object$runs$res
   success <- sum(results %in% c("FAIL", "WARN")) == 0
   if (verbose) {
     use.utf8 <- cli::is_utf8_output()
@@ -256,7 +362,7 @@ modify_args <- function(what, args, keys = NULL) {
   list_label <- function(vals, idx = NULL, what_name = NULL) {
     vals[idx] <- what_name
     vals[is.key] <- paste(keys[is.key], "=", vals[is.key])
-    paste(vals, collapse = ", ")
+    toString(vals)
   }
 
   ## no arguments provided: return each element of `what` wrapped in a list
@@ -272,8 +378,8 @@ modify_args <- function(what, args, keys = NULL) {
   if (!is.null(keys)) {
     keys <- gsub("^\\.\\.", "", keys)
     if (length(idx.fixed) == length(args) && !is.null(what)) {
-      cli::cli_alert_warning(c("'args' contains only fixed elements, ",
-                               "'what' will be ignored"))
+      cli::cli_alert_warning(c("{.arg args} contains only fixed elements, ",
+                               "{.arg what} will be ignored"))
       what <- NULL
     }
   }

@@ -21,6 +21,10 @@ setup_queue <- function(funs, what, timeout,
                         package, ignore_patterns, ignore_warnings) {
   n_tasks <- length(funs) * length(what)
   daemons <- mirai::info()[["connections"]]
+  daemons > 0 || fuzz_error(paste("No live daemons available to run the tests,",
+                                  "restart them with {.code mirai::daemons()}"),
+                            call = sys.call(-1))
+
   results <- vector(mode = "list", length = n_tasks)
   running <- list()
   current <- 0L
@@ -28,15 +32,28 @@ setup_queue <- function(funs, what, timeout,
   message <- ""
   char <- names(what)
 
+  ## silence note raised by R CMD check
+  old.dir <- NULL
+
   ## fuzzing engine
   fuzzer <- quote({
     fun <- check_fuzzable(name, package, ignore_deprecated = FALSE, length(what))
     is.character(fun) && return(data.frame(res = "SKIP", msg = fun))
 
-    whitelist_and_label <- function(label, msg) {
+    ## check whether a condition is raised directly by the function being fuzzed
+    raised_by_fun <- function(cond) {
+      is.null(cond) && return(FALSE)
+      is.primitive(fun) && return(FALSE)
+      call <- conditionCall(cond)
+      is.call(call) && identical(call[[1L]], fun)
+    }
+
+    whitelist_and_label <- function(label, cond = NULL) {
+      msg <- if (is.null(cond)) warnings else conditionMessage(cond)[1]
       res <- if ((label == "WARN" && ignore_warnings) ||
                  is.null(msg) ||
-                 all(grepl(name, msg, fixed = TRUE)) ||
+                 option.call && raised_by_fun(cond) ||
+                 option.name && all(grepl(name, msg, fixed = TRUE)) ||
                  all(grepl(ignore_patterns, msg))) {
                "OK"
              } else {
@@ -49,16 +66,20 @@ setup_queue <- function(funs, what, timeout,
     tryCatch(
         withCallingHandlers({
           do.call(fun, what)
-          whitelist_and_label("WARN", warnings)
+          whitelist_and_label("WARN")
         }, warning = function(w) {
           warnings <<- c(warnings, trimws(conditionMessage(w)))
         }),
         error = function(e) {
-          whitelist_and_label("FAIL", conditionMessage(e)[1])
+          whitelist_and_label("FAIL", e)
         })
   })
 
-  ## export common data to the daemons
+  ## create a temporary directory
+  sandbox <- tempfile("cbtf-sandbox")
+  dir.create(sandbox, showWarnings = FALSE)
+
+  ## common data to export to the daemons
   ## for performance reasons, we pass only the functions we need
   env <- sapply(funs, function(x) .GlobalEnv[[x]])
   env[vapply(env, is.null, logical(1))] <- NULL
@@ -67,11 +88,28 @@ setup_queue <- function(funs, what, timeout,
                 ignore_patterns = ignore_patterns,
                 ignore_warnings = ignore_warnings,
                 check_fuzzable = check_fuzzable,
+                sandbox = sandbox,
+                option.call = isTRUE(getOption("CBTF.whitelist.by.call")),
+                option.name = isTRUE(getOption("CBTF.whitelist.by.name")),
                 fuzzer = fuzzer), envir = env)
-  mirai::everywhere({}, env)
+
+  ## record each daemon's original working directory, then move to the sandbox
+  mirai::everywhere({
+    old.dir <<- getwd()
+    setwd(sandbox)
+  }, env)
 
   ## Run tasks and collect the results
   process <- function() {
+    on.exit({
+      ## restore the original working directory and remove the sandbox
+      ## after all daemons have moved out of the sandbox and back into old.dir
+      if ((mirai::info()[["connections"]] %||% 0) > 0)
+        mirai::everywhere(setwd(old.dir))[]
+
+      unlink(sandbox, recursive = TRUE, force = TRUE)
+    }, add = TRUE)
+
     cli::cli_progress_bar(format = paste(
                               "{cli::pb_spin} Test input: {cli::pb_bar}|",
                               "{.timestamp {cli::pb_current}/{cli::pb_total}}",
@@ -81,8 +119,10 @@ setup_queue <- function(funs, what, timeout,
 
     ## process all the tasks
     tic <- Sys.time()
-    while (run_tasks()) {
+    while (TRUE) {
+      more <- run_tasks()
       cli::cli_progress_update(set = finishd)
+      if (!more) break
     }
     elapsed <- difftime(Sys.time(), tic, units = "secs")
     elapsed <- if (elapsed < 1) paste0(round(elapsed * 1000), "ms")
@@ -120,39 +160,34 @@ setup_queue <- function(funs, what, timeout,
     mirai::race_mirai(lapply(running, `[[`, "mirai"))
 
     ## collect the completed runs
-    rm.idx <- NULL
-    lapply(seq_along(running), function(idx) {
-      !mirai::unresolved(running[[idx]]$mirai) || return()
-      res <- running[[idx]]$mirai$data
-      if (mirai::is_error_value(res) && as.integer(res) == 5L) {
-        res <- data.frame(res = "OK",
-                          msg = sprintf("Timed out after %d seconds", timeout))
-      }
-
-      results[[running[[idx]]$index + 1L]] <<- res
-      rm.idx <<- c(rm.idx, idx)
-    })
-
-    running[rm.idx] <<- NULL
-    if (length(running)) {
-      finishd <<- min(sapply(running, `[[`, "index")) %/% length(funs) + 1L
-      message <<- char[[finishd]]
+    done <- vapply(running, function(r) !mirai::unresolved(r$mirai), logical(1))
+    for (r in running[done]) {
+      res <- r$mirai$data
+      if (mirai::is_error_value(res))
+        res <- classify_error_value(res, timeout)
+      results[[r$index + 1L]] <<- res
     }
+    running[done] <<- NULL
+
+    ## show the input being processed next, or the last one if we are done
+    next.idx <- if (length(running)) {
+      min(vapply(running, `[[`, integer(1), "index"))
+    } else {
+      current
+    }
+    finishd <<- min(next.idx %/% length(funs) + 1L, length(what))
+    message <<- char[[finishd]]
 
     length(running) || current < n_tasks
   }
 
   ## Collect the final results
   collect_results <- function() {
-    res <- do.call(rbind, results)
-
-    ## group the results by input
-    lapply(seq_along(what), function(idx) {
-      sub <- res[(idx - 1) * length(funs) + seq_along(funs), ]
-      rownames(sub) <- NULL
-      attr(sub, "what") <- char[[idx]]
-      sub
-    })
+    n.funs <- length(funs)
+    cbind(idx = rep(seq_along(what), each = n.funs),
+          do.call(rbind, results),
+          fun = rep(funs, length(what)),
+          what = rep(char, each = n.funs))
   }
 
   environment()

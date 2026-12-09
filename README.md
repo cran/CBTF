@@ -20,7 +20,8 @@ calls each provided function with a certain input and records the output
 produced. If an error or a warning is generated, this is captured and
 reported to the user, unless it matches a pattern of whitelisted
 messages, as specified in the `ignore_patterns` argument. The objects
-returned by `fuzz()` can be inspected with `summary()` and `print()`.
+returned by `fuzz()` can be inspected with `summary()` and `print()`,
+and filtered with `subset()`.
 
 Whitelisting can also be done after a fuzz run has been completed via
 the `whitelist()` function, so that only messages that need to be acted
@@ -45,9 +46,12 @@ doesn’t specify the set of inputs to be tested. By default it generates
 a large set of potentially problematic inputs, but these can be limited
 just to the desired classes of inputs.
 
-A write-up on the background of the development of `CBTF` is available
-in [this post on the REPLAY
-website](https://replay.geog.uni-heidelberg.de/REPLAY-website/post/2025/08/fuzzing-luminescence-to-improve-it/).
+Two write-ups on the [background of the development of
+`CBTF`](https://replay.geog.uni-heidelberg.de/post/2025/08/fuzzing-luminescence-to-improve-it/)
+and [further developments of
+`CBTF`](https://replay.geog.uni-heidelberg.de/post/2026/07/presentation-about-cbtf-at-user-2026/)
+are available on the [REPLAY
+website](https://replay.geog.uni-heidelberg.de/).
 
 ## Usage
 
@@ -120,10 +124,16 @@ fuzz("matrix", what = list(NA, NULL), args = list(1:4, 2, 2))
     ## ── Test input [[3]]: 1:4, NA, 2
     ##  matrix  FAIL  invalid 'nrow' value (too large or NA)
     ## 
+    ## ── Test input [[4]]: 1:4, NULL, 2
+    ##  matrix  FAIL  non-numeric matrix extent
+    ## 
     ## ── Test input [[5]]: 1:4, 2, NA
     ##  matrix  FAIL  invalid 'ncol' value (too large or NA)
     ## 
-    ##  [ FAIL 3 | WARN 0 | SKIP 0 | OK 3 ]
+    ## ── Test input [[6]]: 1:4, 2, NULL
+    ##  matrix  FAIL  non-numeric matrix extent
+    ## 
+    ##  [ FAIL 5 | WARN 0 | SKIP 0 | OK 1 ]
 
 If names are given to elements in `args`, they will be used in the input
 lists generated. This can be helpful to fuzz a specific argument across
@@ -148,10 +158,13 @@ fuzz("matrix", what = list(NA, NULL), args = list(1:4, 2, dimnames = NULL))
     ## ── Test input [[3]]: 1:4, NA, dimnames = NULL
     ##  matrix  FAIL  invalid 'nrow' value (too large or NA)
     ## 
+    ## ── Test input [[4]]: 1:4, NULL, dimnames = NULL
+    ##  matrix  FAIL  non-numeric matrix extent
+    ## 
     ## ── Test input [[5]]: 1:4, 2, dimnames = NA
     ##  matrix  FAIL  'dimnames' must be a list
     ## 
-    ##  [ FAIL 3 | WARN 0 | SKIP 0 | OK 3 ]
+    ##  [ FAIL 4 | WARN 0 | SKIP 0 | OK 2 ]
 
 Fuzzing is generally more effective when the values in `args` provide a
 good default for the functions being fuzzed; while an argument is being
@@ -162,6 +175,124 @@ However, this is not strictly necessary (and may not be achievable when
 fuzzing multiple functions simultaneously). Additionally, some code
 paths may only be reached through combinations of invalid values that
 would otherwise remain unexplored.
+
+### Inspecting the results
+
+The `print()` method by default shows the individual failing and warning
+results, grouped by test input by default, as already shown above.
+However, the output produced can be customised.
+
+Setting `group = "function"` groups the results by function instead;
+adding `hide_what = TRUE` removes the input column to keep the output
+compact, which can be particularly helful in cases when the argument
+lists are long and would wrap in the terminal output (not the case
+here):
+
+``` r
+print(res, group = "function", hide_what = TRUE)
+```
+
+    ## ✖  🚨   CAUGHT BY THE FUZZ!   🚨
+    ## 
+    ## ── Function `guess_type`:
+    ##  FAIL  a character vector argument expected
+    ## 
+    ## ── Function `parse_multipart`:
+    ##  FAIL  $ operator is invalid for atomic vectors
+    ## 
+    ##  [ FAIL 2 | WARN 0 | SKIP 0 | OK 0 ]
+
+The objects returned by `fuzz()` can also be inspected with `summary()`,
+which reports the unique messages generated during the fuzz run and
+invisibly returns a tabulation of the results:
+
+``` r
+summary(res)
+```
+
+    ## Fuzzed 2 functions on 1 input:
+
+    ## 
+    ## Unique messages (use `show = "all"` to see the complete list):
+    ##    num  res   msg
+    ##      1  FAIL  $ operator is invalid for atomic vectors
+    ##      1  FAIL  a character vector argument expected
+    ## 
+    ## [ FAIL 2 | WARN 0 | SKIP 0 | OK 0 ]
+
+The `subset()` method can be used to filter the results by the returned
+message or the function name:
+
+``` r
+subset(res, "operator is invalid")
+```
+
+    ## ✖  🚨   CAUGHT BY THE FUZZ!   🚨
+    ## 
+    ## ── Test input [[1]]: TRUE
+    ##  parse_multipart  FAIL  $ operator is invalid for atomic vectors
+    ## 
+    ##  [ FAIL 1 | WARN 0 | SKIP 0 | OK 0 ]
+
+The filtered results are printed and returned invisibly, so assigning
+the result allows it to be inspected further with `print()` or
+`summary()`.
+
+## Whitelisting
+
+In order to reduce the number of false positive results produced,
+`fuzz()` applies the following set of rules to establish if an error or
+warning should be suppressed (whitelisting). By default, a result is
+whitelisted if:
+
+- the message contains the text *“unused argument”* (an unknown argument
+  was passed to a function that does not accept `...`) or *“is missing,
+  with no default”* (a required argument was left without a value).
+- the message matches any of the regular expressions in
+  `ignore_patterns`. In case of multiple warnings being captured, the
+  result is whitelisted only if *all* warnings match any of the
+  patterns.
+- a warning is thrown and `ignore_warnings = TRUE` is set.
+
+If `options(CBTF.whitelist.by.call = TRUE)` is set, a result is also
+whitelisted if:
+
+- the error is raised directly in the body of the fuzzed function
+  (e.g. from `stop()` or `cli::cli_abort()`); errors from nested calls
+  are not whitelisted (unless the fuzzed function’s call is passed
+  along). This rule is not active by default because, depending on how
+  the error is raised, it may not reliably distinguish intentional input
+  validation from a genuine defect.
+
+If `options(CBTF.whitelist.by.name = TRUE)` is set, a result is also
+whitelisted if:
+
+- the name of the fuzzed function appears in the message. This rule is
+  not active by default as it may cause false negatives for short or
+  generic function names.
+
+Whitelisted results are labelled “OK”, but the original message is
+retained in the `$msg` field, so it can still be inspected.
+
+Note that, like in one of the examples above, whitelisting can also be
+applied post-hoc on the results of a fuzz run using the `whitelist()`
+function.
+
+### Using a `.cbtf` file
+
+Whitelist patterns can also be supplied through a `.cbtf` file in the
+current working directory. Each non-empty line in this file is treated
+as a regular expression pattern and appended to those in
+`ignore_patterns`; lines starting with `#` are ignored and can be used
+as comments. This is useful for sharing whitelist patterns within a
+project, or for automatically applying known false positives without
+passing them to every `fuzz()` call.
+
+For example, a typical `.cbtf` file might look like this:
+
+    # known false positives
+    argument is not numeric or logical
+    returning NA
 
 ## Advanced topics
 
@@ -185,7 +316,7 @@ fuzzing process.
 However, the full potential of `CBTF` is realised by specifying both
 `what` (or leaving it unset, which deploys the full range of inputs
 generated by `test_inputs()`) and `args`. In such cases, `args` is
-expanded internally into multiple lists, each differing by one elements
+expanded internally into multiple lists, each differing by one element
 modified according to an element in `what`.
 
 For example, if `what = list(NA, "")` and
@@ -199,6 +330,11 @@ generated and tested:
 - `list(x = 11, y = 22, NA)`
 - `list(x = 11, y = 22, "")`
 
+If the same argument list is generated more than once, the duplicates
+are silently dropped.
+
+### Fixed arguments
+
 Sometimes it may be helpful to specify an argument to have a fixed
 value, so that it remains unchanged while fuzzing. This can be done by
 prepending “..” to the argument name. For example, to fix argument `x`
@@ -209,6 +345,11 @@ inputs will be tested:
 - `list(x = 11, y = "", 33)`
 - `list(x = 11, y = 22, NA)`
 - `list(x = 11, y = 22, "")`
+
+If all elements in `args` are fixed, `what` is ignored and all functions
+in `funs` will be called with the provided `args` list. A similar
+behaviour can be obtained by specifying no fixed arguments in `args`
+while setting `what = NULL`.
 
 ### Parallel execution
 
@@ -248,12 +389,40 @@ There are two main approaches to control parallel execution:
     mirai::daemons(0)
     ```
 
+### Quicker turnaround with `devtools`
+
+By default, the daemons load the package being fuzzed as installed when
+they start. This means that after any corrections are made to the
+package, this must be reinstalled before the fuzzer can notice the
+changes.
+
+However, this may not be the expected behaviour when the package is
+being built with `devtools`, where having to reinstall the package goes
+against the `devtools` philosophy and can unnecessarily slow down
+development, especially on larger packages.
+
+Luckily, there is a simple workaround. By starting the daemons manually,
+it’s possible to make them use the package loaded in the current
+`devtools` session:
+
+``` r
+## run this once
+mirai::daemons(2)
+
+## run this after any changes that need to be tested
+mirai::everywhere(devtools::load_all())
+```
+
 ### Timeouts
 
 Long-running functions can slow down the progress of `fuzz()`, so by
 default if a function does not produce an error within 2 seconds, it
-will be stopped. A timed out function returns an `"OK"` result, with the
-corresponding `$msg` field recording that a timeout was applied.
+will be stopped.
+
+A timed out function returns a `"SKIP"` result, with the corresponding
+`$msg` field recording that a timeout was applied. All skipped tests
+(either timed out or not executed for other reasons) can be shown using
+`print(res, show = "skip")`.
 
 However, the default timeout may be too short (or perhaps too long) in
 some applications. If desired, the maximum running time of a job (in
@@ -262,7 +431,7 @@ seconds) can be controlled via the `timeout` argument of `fuzz()`.
 ### Controlling the inputs tested
 
 By default, `fuzz()` tests all the inputs produced by `test_inputs()`
-(currently 85 inputs). However, this can be controlled by specifying the
+(currently 95 inputs). However, this can be controlled by specifying the
 classes that should be tested:
 
 ``` r

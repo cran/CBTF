@@ -3,43 +3,59 @@ test_that("validate_class", {
 
   arg <- data.frame()
   expect_error(validate_class(arg, "character"),
-               "[fuzz] 'arg' should be of class character",
-               fixed = TRUE)
-  expect_error(validate_class(arg, "character", from = "function_name"),
-               "[function_name] 'arg' should be of class character",
-               fixed = TRUE)
+               "`arg` should be of class <character>")
+  expect_error(validate_class(arg, "character", null.ok = TRUE),
+               "`arg` should be of class <character> or NULL")
   expect_error(validate_class(arg, "data.frame"),
-               "'arg' is an empty data.frame")
+               "`arg` is an empty <data.frame>")
   expect_error(validate_class(iris, "data.frame", scalar = TRUE),
-               "'iris' should be a single data.frame value")
+               "`iris` should be a single <data.frame> value")
   expect_error(validate_class(letters, "character", scalar = TRUE),
-               "'letters' should be a single character value")
+               "`letters` should be a single <character> value")
   expect_error(validate_class(letters, c("numeric", "character"), scalar = TRUE),
-               "^\\[fuzz\\] 'letters' should be a single character value$")
+               "`letters` should be a single <character> value$")
+  expect_error(validate_class(arg, c("numeric", "character")),
+               "`arg` should be of class <numeric/character>")
   arg <- "Inf"
   expect_error(validate_class(arg, "numeric"),
-               "'arg' should be of class numeric")
+               "`arg` should be of class <numeric>")
   arg <- NULL
   expect_error(validate_class(arg, "character"),
-               "'arg' should be of class character")
+               "`arg` should be of class <character>")
   arg <- ""
   expect_error(validate_class(arg, "character", remove_empty = TRUE),
-               "'arg' is an empty character")
+               "`arg` is an empty <character>")
   arg <- list()
   expect_error(validate_class(arg, "list", remove_empty = TRUE),
-               "'arg' is an empty list")
+               "`arg` is an empty <list>")
   arg <- list("")
   expect_error(validate_class(arg, "list", remove_empty = TRUE),
-               "'arg' is an empty list")
+               "`arg` is an empty <list>")
   arg <- 1
   expect_error(validate_class(arg, "numeric", min = 2),
-               "'arg' should be at least 2")
+               "`arg` should be at least 2")
   arg <- numeric()
   expect_error(validate_class(arg, "numeric", min = 2),
-               "'arg' should be at least 2")
+               "`arg` should be at least 2")
+  arg <- c(3, 1)
+  expect_error(validate_class(arg, "numeric", min = 2),
+               "`arg` should be at least 2")
+  arg <- c(2, NA)
+  expect_error(validate_class(arg, "numeric", min = 2),
+               "`arg` should be at least 2")
   arg <- "error"
   expect_error(validate_class(arg, "character", choices = c("c1", "c2")),
-               "'arg' should be one of 'c1', 'c2'")
+               '`arg` should be one of "c1" or "c2"')
+  expect_error(validate_class(arg, "character", choices = c("c1", "c2"), null.ok = TRUE),
+               '`arg` should be one of "c1" or "c2" or NULL')
+  expect_error(validate_class(arg, "character", choices = "c1", null.ok = TRUE),
+               '`arg` should be one of "c1" or NULL')
+
+  ## braces in the values are not interpreted as cli markup
+  expect_error(validate_class(1, "char{x}acter"),
+               "should be of class <char\\{x\\}acter>")
+  expect_error(validate_class("z", "character", choices = "{fun}"),
+               'should be one of "\\{fun\\}"')
 
   expect_silent(validate_class(iris, "data.frame"))
   expect_silent(validate_class(NULL, "data.frame", null.ok = TRUE))
@@ -47,16 +63,32 @@ test_that("validate_class", {
   expect_silent(validate_class("", "character"))
   expect_silent(validate_class(list(""), "list"))
   expect_silent(validate_class(2, "numeric", min = 1))
+  expect_silent(validate_class(c(1, 2), "numeric", min = 1))
   expect_silent(validate_class("c1", "character", choices = c("c1", "c2")))
+})
+
+test_that("validate_regexp", {
+  testthat::skip_on_cran()
+
+  expect_error(validate_regexp(paste0(strrep("a", 100), "(")),
+               "invalid regular expression \"a* \u2026\": Missing ')'")
+
+  skip_unless_r("< 4.7.0")
+  expect_error(validate_regexp(strrep("a", 20000)),
+               "invalid regular expression \"a* \u2026\": Too long to be compiled")
 })
 
 test_that("fuzz_error", {
   testthat::skip_on_cran()
 
-  expect_error(fuzz_error("message"),
-               "[fuzz] message", fixed = TRUE)
-  expect_error(fuzz_error("part 1", "part 2", from = "function_name"),
-               "[function_name] part 1 part 2", fixed = TRUE)
+  msg <- "message"
+  expect_error(fuzz_error("{msg}"),
+               "message")
+
+  ## braces in the values are not interpreted as cli markup
+  msg <- "invalid {fun} value"
+  expect_error(fuzz_error("{msg}"),
+               "invalid \\{fun\\} value")
 })
 
 test_that("check_fuzzable", {
@@ -95,6 +127,82 @@ test_that("check_fuzzable", {
   expect_equal(check_fuzzable(".deprecated.", NULL, ignore_deprecated = TRUE),
                "Deprecated function")
   rm(".deprecated.", envir = .GlobalEnv)
+})
+
+test_that("classify_error_value", {
+  testthat::skip_on_cran()
+
+  .make_error <- function(val = "", extra_class = NULL, message = NULL) {
+    structure(val, class = c(extra_class, "errorValue", "try-error"),
+              message = message)
+  }
+
+  expect_equal(classify_error_value(.make_error("Error: worker error",
+                                                extra_class = "miraiError",
+                                                message = "worker error"), 2),
+               data.frame(res = "SKIP",
+                          msg = "CBTF: the test could not be evaluated (worker error)"))
+  expect_equal(classify_error_value(.make_error(extra_class = "miraiInterrupt"), 2),
+               data.frame(res = "SKIP",
+                          msg = "CBTF: the test was interrupted"))
+  expect_equal(classify_error_value(.make_error(5L), 2),
+               data.frame(res = "SKIP",
+                          msg = "Timed out after 2 seconds"))
+  expect_equal(classify_error_value(.make_error(19L), 2),
+               data.frame(res = "SKIP",
+                          msg = "CBTF: a mirai worker process died unexpectedly"))
+  expect_equal(classify_error_value(.make_error(20L), 2),
+               data.frame(res = "SKIP",
+                          msg = "CBTF: unexpected mirai error (code 20)"))
+})
+
+test_that("read_cbtf_file", {
+  testthat::skip_on_cran()
+
+  ## move to a temporary directory
+  withr::local_dir(withr::local_tempdir())
+
+  ## no .cbtf file present
+  expect_equal(read_cbtf_file(),
+               character(0))
+
+  ## only comments or empty lines
+  writeLines(c("", "# comment"), con = ".cbtf")
+  expect_equal(read_cbtf_file(),
+               character(0))
+
+  ## create a temporary .cbtf file
+  writeLines(c("# whitelist patterns for this project",
+               "",
+               "is not numeric or logical",
+               "# another comment",
+               "another pattern"),
+             con = ".cbtf")
+  expect_equal(read_cbtf_file(),
+               c("is not numeric or logical", "another pattern"))
+
+  ## invalid regular expression
+  writeLines("(", ".cbtf")
+  expect_equal(read_cbtf_file(),
+               character(0))
+
+  ## invalid UTF-8 line
+  writeBin(charToRaw("is not numeric or logical\ncaf\xe9\n"), ".cbtf")
+  expect_warning(expect_equal(read_cbtf_file(),
+                              "is not numeric or logical"),
+                 "Ignored 1 invalid UTF-8 line in '.cbtf' file")
+
+  ## unreadable file
+  skip_on_os("windows")
+  Sys.chmod(".cbtf", mode = "0000")
+  expect_equal(read_cbtf_file(),
+               character(0))
+
+  ## directory
+  file.remove(".cbtf")
+  dir.create(".cbtf")
+  expect_equal(read_cbtf_file(),
+               character(0))
 })
 
 test_that("tocolour", {
@@ -250,11 +358,11 @@ test_that("modify_args", {
                          names = c("NA, x = 2", "NULL, x = 2")))
   expect_message(res <- modify_args(what = namify(NA, NULL), args = namify(1, 2),
                                     keys = c("..x", "..y")),
-                 "'args' contains only fixed elements")
+                 "`args` contains only fixed elements")
   expect_equal(res,
                structure(list(list(x = 1, y = 2)),
                          names = c("x = 1, y = 2")))
   expect_no_message(modify_args(what = NULL, args = namify(1, 2),
                                 keys = c("..x", "..y")),
-                    message = "'args' contains only fixed elements")
+                    message = "`args` contains only fixed elements")
 })
